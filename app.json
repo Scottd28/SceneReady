@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "SceneReady",
+    "slug": "sceneready",
+    "scheme": "sceneready",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "ios": { "bundleIdentifier": "com.scottruizgomez.sceneready" },
+    "android": { "package": "com.scottruizgomez.sceneready", "blockedPermissions": ["android.permission.RECORD_AUDIO"] },
+    "plugins": ["expo-dev-client"]
+  }
+}

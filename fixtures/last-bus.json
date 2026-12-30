@@ -1,0 +1,14 @@
+{
+  "title": "Last Bus",
+  "scenes": [{
+    "id": "s1",
+    "title": "Scene 1 — The stop",
+    "lines": [
+      {"id":"l1","kind":"direction","speaker":null,"text":"A bus pulls away."},
+      {"id":"l2","kind":"dialogue","speaker":"JO","text":"Was that the last one?"},
+      {"id":"l3","kind":"dialogue","speaker":"SAM","text":"There is one more bus."},
+      {"id":"l4","kind":"dialogue","speaker":"JO","text":"When does it come?"},
+      {"id":"l5","kind":"dialogue","speaker":"SAM","text":"At six tomorrow morning."}
+    ]
+  }]
+}

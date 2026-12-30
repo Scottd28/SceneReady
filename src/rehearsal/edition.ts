@@ -1,0 +1,29 @@
+import { plan, type Mode, type Scene } from './plan';
+import { production } from './sample';
+
+const ring: Scene = {
+  id: 'ring',
+  title: 'Act II, Scene 2',
+  lines: [
+    ['Were not you even now with the Countess Olivia?', 'Even now, sir. On a moderate pace I have since arrived but hither.'],
+    ['She returns this ring to you, sir. You might have saved me my pains, to have taken it away yourself.', 'She took the ring of me. I’ll none of it.'],
+    ['If it be worth stooping for, there it lies, in your eye. If not, be it his that finds it.', 'I left no ring with her. What means this lady?'],
+  ].flatMap((pair, i) => pair.map((text, j) => ({
+    id: `ring-${i}-${j}`, text, speaker: j ? 'Viola' : 'Malvolio',
+  }))),
+};
+
+// The supplied excerpt displays each exchange as one cue/response page.
+export const preview = {
+  title: 'Twelfth Night', cover: require('../../assets/player/night.png'),
+  label: 'Full Scene', steps: plan([ring], 'Viola', {kind: 'full', sceneId: ring.id})
+    .filter(step => step.kind === 'actor'),
+};
+
+export function practice(mode: Mode) {
+  return {
+    title: production.title, cover: require('../../assets/player/bus.png'),
+    label: mode.kind === 'cue' ? 'Cue Run' : 'Full Scene',
+    steps: plan(production.scenes, production.actor, mode),
+  };
+}
