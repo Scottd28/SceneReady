@@ -1,5 +1,6 @@
+import { Art, Lens, Stage } from './Artwork';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, ImageBackground, Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { preview } from './edition';
 
@@ -31,7 +32,7 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
   const [paused, pause] = useState(resumed);
   const [menu, options] = useState(false);
   const [peek, reveal] = useState(false);
-  const [visible, showLines] = useState(false);
+  const [visible, showLines] = useState(edition.linesVisible);
   const [simulation, simulate] = useState(false);
   const [replaying, replay] = useState(false);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -39,20 +40,25 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
   const current = steps[index]!;
   const mine = current.kind === 'actor';
   const cue = mine ? current.previous : current.lines[0];
-  const speaker = cue?.speaker ? role(cue.speaker) : '';
+  const speaker = cue?.speaker ? role(cue.speaker) : cue ? 'Stage direction' : '';
   const response = current.lines.map(line => line.text).join('\n');
   const recording = simulation && !paused && mine && !replaying;
   const adjacent = (offset: number) => {
     const step = steps[index + offset];
     if (!step || step.scene.id !== current.scene.id) return '';
-    const line = step.kind === 'cue' ? step.lines[0] : step.previous;
+    const line = step.kind === 'actor' ? step.previous : step.lines[0];
     return line?.id === cue?.id ? '' : line?.text;
   };
 
+  const started = useRef<number | null>(null);
+  function flushTime(){
+    if(started.current!==null) onElapsed?.(performance.now()-started.current);
+    started.current=null;
+  }
   useEffect(() => {
     if (paused || !onElapsed) return;
-    const started = performance.now();
-    return () => onElapsed(performance.now() - started);
+    started.current = performance.now();
+    return flushTime;
   }, [paused, onElapsed]);
 
   function stop() {
@@ -63,15 +69,17 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
     const state = AppState.addEventListener('change', value => {
       if (value !== 'active') stop();
     });
-    const blur = AppState.addEventListener('blur', stop);
-    return () => { state.remove(); blur.remove(); };
+    const blur = Platform.OS === 'android' ? AppState.addEventListener('blur', stop) : undefined;
+    return () => { state.remove(); blur?.remove(); };
   }, []);
 
   function go(position: number) {
+    simulate(false);
     reveal(false);
     replay(false);
     options(false);
     pause(false);
+    if(position===steps.length) flushTime();
     move(position);
   }
 
@@ -84,22 +92,24 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
     AccessibilityInfo.announceForAccessibility(speaker + '. ' + cue.text);
   }
 
-  return <ImageBackground style={s.fill} source={require('../../assets/player/mist.png')} resizeMode="stretch">
+  return <Stage cover={edition.cover}>
     <StatusBar barStyle="light-content"/>
     <SafeAreaView style={[s.fill,{paddingHorizontal:28}]}>
       <View style={s.fill} accessibilityElementsHidden={menu} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}>
         <Control name="Minimize" action={minimize}><View style={s.handle}/></Control>
         <View style={s.row}>
-          <Image source={edition.cover} style={s.cover} accessible={false}/>
+          <Art cover={edition.cover} style={s.cover}/>
           <View style={s.flex}>
             <Text style={s.title}>{edition.title}</Text>
             <View style={s.details}>
               <Text style={s.subtitle}>{current.scene.title}</Text>
-              {recording && <Text accessibilityLiveRegion="polite" style={s.meta}><Text style={s.red}>● </Text>Recording preview</Text>}
+              {recording && <Text accessibilityLiveRegion="polite" style={s.meta}>
+                <Text style={s.red}>● </Text>Recording preview · microphone off
+              </Text>}
             </View>
           </View>
           <Control name="Rehearsal options" action={() => { pause(true); options(true); }}>
-            <View style={[s.glass, s.settings]}>
+            <View style={[s.glass, s.settings]}><Lens/>
               {[4,11].map(x => <View key={x} style={s.slider}><View style={[s.knob,{left:x}]}/></View>)}
             </View>
           </Control>
@@ -108,7 +118,7 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
           <Text accessible={false} importantForAccessibility="no" numberOfLines={1} style={s.ghost}>{adjacent(-1)}</Text>
           <View style={mine && (visible || peek) && !replaying ? s.dim : undefined}>
             {!!speaker && <Text style={s.speaker}>{speaker}</Text>}
-            <Text accessibilityLiveRegion="polite" style={s.cue}>{cue?.text ?? 'You start'}</Text>
+            <Text accessibilityLiveRegion="polite" style={s.cue}>{cue?.text ?? (current.switchFrom ? 'Switch roles' : 'You start')}</Text>
           </View>
           {mine && !replaying && <View style={s.actor}>
             <Text style={s.title}>{role(current.lines[0]!.speaker!)}</Text>
@@ -116,7 +126,7 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
               <Pressable accessibilityRole="button" accessibilityLabel={peek ? response + '. Hide my line' : 'Reveal my line'}
                 onPress={() => { if (!peek) prompt(); reveal(!peek); }}>
                 {peek ? <Text style={s.answer}>{response}</Text> :
-                  <View style={[s.glass,s.dots,recording && s.active]}>
+                  <View style={[s.glass,s.dots,recording && s.active]}><Lens/>
                     {[1,2,3].map(i => <View key={i} style={s.dot}/>)}
                   </View>}
               </Pressable>}
@@ -141,8 +151,10 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
       {menu && <View accessibilityViewIsModal style={s.overlay}>
         <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={() => options(false)}/>
         <ScrollView style={s.menu}>
+          <Text accessibilityRole="header" style={s.menuTitle}>Practice options</Text>
+          <Text style={s.menuNote}>Recording is a visual preview only. No audio is captured.</Text>
           {([
-            [simulation ? 'Resume without recording' : 'Preview recording', () => {simulate(!simulation); pause(false); options(false);}],
+            [simulation ? 'Stop recording preview' : 'Preview recording', () => {simulate(!simulation); pause(false); options(false);}],
             [visible ? 'Hide my lines' : 'Show my lines', () => { showLines(!visible); reveal(false); options(false); }],
             ['Restart scene', () => go(steps.findIndex(item => item.scene.id === current.scene.id))],
             ['Minimize', minimize],
@@ -153,7 +165,7 @@ export default function Player({edition, index, resumed, move, prompt, minimize,
         </ScrollView>
       </View>}
     </SafeAreaView>
-  </ImageBackground>;
+  </Stage>;
 }
 
 const s = StyleSheet.create({
@@ -167,8 +179,8 @@ const s = StyleSheet.create({
   details:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8,marginTop:4},
   subtitle:{fontSize:17,color:'#ffffffde'},
   red:{color:'#ff786e'},
-  glass:{backgroundColor:'#ffffff29',borderColor:'#ffffff80',borderWidth:1,borderTopColor:'#ffffffbc',borderBottomColor:'#ffffff44',alignItems:'center',justifyContent:'center',borderRadius:28},
-  settings:{width:39,height:39,gap:5},
+  glass:{alignItems:'center',justifyContent:'center',borderRadius:28},
+  settings:{width:44,height:44,gap:5},
   slider:{height:2,width:18,backgroundColor:'white',justifyContent:'center'},
   knob:{width:4,height:6,backgroundColor:'white',borderRadius:2},
   script:{paddingVertical:8,gap:26},
@@ -191,4 +203,6 @@ const s = StyleSheet.create({
   overlay:{...StyleSheet.absoluteFill,alignItems:'flex-end',paddingTop:'25%',paddingRight:20, paddingBottom:40},
   menu:{backgroundColor:'#1c2956fa',borderColor:'#ffffff55',borderWidth:1,borderRadius:22,paddingHorizontal:20,flexGrow:0},
   option:{minHeight:52,justifyContent:'center'},
+  menuTitle:{color:'white',fontSize:18,fontWeight:'700',paddingTop:12},
+  menuNote:{color:'#ffffffc9',fontSize:14,lineHeight:19,paddingVertical:6,maxWidth:260},
 });

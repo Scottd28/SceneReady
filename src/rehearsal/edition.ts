@@ -1,4 +1,5 @@
-import { plan, type Mode, type Scene } from './plan';
+import type { Cover } from './Artwork';
+import { plan, type Scene } from './plan';
 import { production } from './sample';
 
 const ring: Scene = {
@@ -15,15 +16,12 @@ const ring: Scene = {
 
 // The supplied excerpt displays each exchange as one cue/response page.
 export const preview = {
-  title: 'Twelfth Night', cover: require('../../assets/player/night.png'),
+  showId: 'ring-demo', linesVisible: false, title: 'Twelfth Night', cover: require('../../assets/player/night.png') as Cover,
   label: 'Full Scene', steps: plan([ring], 'Viola', {kind: 'full', sceneId: ring.id})
     .filter(step => step.kind === 'actor'),
 };
 
-export function practice(mode: Mode) {
-  return {
-    title: production.title, cover: require('../../assets/player/bus.png'),
-    label: mode.kind === 'cue' ? 'Cue Run' : 'Full Scene',
-    steps: plan(production.scenes, production.actor, mode),
-  };
-}
+export const demos: import('./importScript').Show[] = [
+  {id:'ring-demo',title:preview.title,author:'William Shakespeare',palette:2,roles:['Viola'],voices:{},scenes:[ring]},
+  {id:production.id,title:production.title,author:'',palette:2,roles:[production.actor],voices:{},scenes:production.scenes},
+];

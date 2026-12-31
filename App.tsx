@@ -1,89 +1,111 @@
-import { useState, useCallback } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import Account from './src/rehearsal/Account';
+import type { Tab } from './src/rehearsal/Tabs';
+import Activity from './src/rehearsal/Activity';
+import { saveRun } from './src/rehearsal/historyStore';
+import type { Run } from './src/rehearsal/history';
+import Import, { coverFor, library, saveCast } from './src/rehearsal/Import';
+import Cast from './src/rehearsal/Cast';
+import Library from './src/rehearsal/Library';
+import Setup from './src/rehearsal/Setup';
+import { rehearsalDefaults, usePreferences } from './src/rehearsal/preferences';
+import { useState, useCallback, useRef } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { View } from 'react-native';
 import Report from './src/rehearsal/Report';
 import Player from "./src/rehearsal/Player";
-import { preview, practice } from "./src/rehearsal/edition";
-import { type Mode } from './src/rehearsal/plan';
-import { production } from './src/rehearsal/sample';
-
-function Action({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress}
-      style={({ pressed }) => [styles.button, pressed && { opacity: 0.8 }]}>
-      <Text style={styles.label}>{label}</Text>
-    </Pressable>
-  );
-}
+import { preview } from "./src/rehearsal/edition";
+import type { Show } from './src/rehearsal/importScript';
+import { PageTransition } from './src/rehearsal/Transitions';
 
 function Practice() {
+  const {motion}=usePreferences();
   const [edition, setEdition] = useState(preview);
-  const [minimized, minimize] = useState(false);
+  const [minimized, minimize] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [shows, refresh] = useState(library);
   const [resumed, resume] = useState(false);
-  const [index, setIndex] = useState(1);
+  const [index, setIndex] = useState(-1);
   const [notes, setNotes] = useState<number[]>([]);
-  const { scenes } = production;
-  const [visited, visit] = useState([1]);
+  const [setupShow,setup]=useState<Show>();
+  const [casting,setCasting]=useState<string>();
+  const castShow=shows.find(show=>show.id===casting);
+  const [visited, visit] = useState<number[]>([]);
   const [sample, setSample] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
+  const [account,showAccount]=useState(false);
+  const [focusShowId,focusShow]=useState<string>();
+  function navigate(tab:Tab){
+    showAccount(tab==='Account');
+    showActivity(tab==='Activity'?'':undefined);
+  }
+  const [activity,showActivity]=useState<string>();
+  const [finished,finish]=useState<Run>();
+  const elapsed=useRef(0);
   const [replays, setReplays] = useState(0);
-  const addTime = useCallback((ms: number) => setElapsed(t => t + ms), []);
-  const { title, steps } = edition;
+  const addTime = useCallback((ms: number) => {elapsed.current+=ms;}, []);
+  const { steps } = edition;
 
   function begin(next: typeof preview) {
     setEdition(next);
     setIndex(0);
     setNotes([]);
     visit([0]);
-    setElapsed(0);
+    elapsed.current=0;
+    finish(undefined);
+    showActivity(undefined);
     setReplays(0);
     setSample(false);
     minimize(false);
     resume(false);
   }
-  function start(choice: Mode) { begin(practice(choice)); }
-  if (sample) return <Report edition={preview} sample prompts={[1]} visited={[0,1,2]}
-    elapsed={78000} replays={2} close={() => setSample(false)} again={() => begin(preview)} />;
-  if (minimized) return (
-    <SafeAreaView style={{flex:1, backgroundColor:"#fcfaf5"}}><ScrollView contentContainerStyle={styles.page}>
-      <Text style={styles.meta}>SceneReady  /  In rehearsal</Text>
-      {steps[index] && <Action label={`Resume · ${title} · ${index+1} of ${steps.length}`} onPress={() => minimize(false)} />}
-      <Action label="Sample report · Twelfth Night" onPress={() => setSample(true)} />
-      <Action label="Twelfth Night · Start excerpt" onPress={() => begin(preview)} />
-      <Text accessibilityRole="header" style={styles.title}>{production.title}</Text>
-      <Text style={styles.body}>You're playing Jo. Practice off book with text cues. No microphone or audio.</Text>
-      <Text style={styles.meta}>Cue Run · Only the last cue before each turn</Text>
-      <Action label="Cue Run · Both scenes" onPress={() => start({ kind: 'cue' })} />
-      <Text style={styles.meta}>Full Scene · Every spoken line</Text>
-      {scenes.map(scene => <Action key={scene.id} label={scene.title}
-        onPress={() => start({ kind: 'full', sceneId: scene.id })} />)}
-    </ScrollView></SafeAreaView>
-  );
+  if(setupShow) return <PageTransition route={'setup-'+setupShow.id} reducedMotion={motion}><Setup show={setupShow} cover={coverFor(setupShow)}
+    close={()=>setup(undefined)} save={show=>{saveCast(show);refresh(library());setup(show);}}
+    start={next=>{setup(undefined);begin(next);}}/></PageTransition>;
+  if(castShow) return <PageTransition route={'cast-'+castShow.id} reducedMotion={motion}><Cast show={castShow} cover={coverFor(castShow)}
+    close={()=>setCasting(undefined)} save={show=>{saveCast(show);refresh(library());}}/></PageTransition>;
+  if (sample) return <PageTransition route="sample-report" reducedMotion={motion}><Report edition={preview} sample prompts={[1]} visited={[0,1,2]}
+    elapsed={78000} replays={2} close={() => setSample(false)} again={() => begin(preview)} /></PageTransition>;
+  if(minimized && account) return <PageTransition route="account" reducedMotion={motion}><Account navigate={navigate}/></PageTransition>;
+  if(minimized && activity!==undefined) return <PageTransition route={'activity-'+activity} reducedMotion={motion}><Activity shows={shows} production={activity}
+    navigate={navigate} begin={begin}
+    paused={steps[index]?{edition,index,resume:()=>{showActivity(undefined);resume(false);minimize(false);}}:undefined}/></PageTransition>;
+  if (minimized) return <View style={{flex:1}}>
+    <PageTransition route={'library-'+(focusShowId??'')} reducedMotion={motion}><Library shows={shows}
+    paused={steps[index] ? { edition, index, resume: () => { showActivity(undefined); resume(false); minimize(false); } } : undefined}
+    focusShowId={focusShowId} navigate={navigate} importScript={() => setImporting(true)}
+    setup={(show, sceneId) => setup(sceneId
+      ? { ...show, settings: { ...rehearsalDefaults(), ...show.settings, cue: false, sceneId } }
+      : show)}
+    cast={show => setCasting(show.id)}
+    lineNotes={show => show.id === 'ring-demo' ? setSample(true) : showActivity(show.id)}
+    setArchived={(show, archived) => {
+      saveCast({ ...show, archived });
+      refresh(library());
+    }}/></PageTransition>
+    <Import visible={importing} close={()=>{refresh(library());setImporting(false);}}
+      onComplete={show=>{refresh(library());focusShow(show.id);setImporting(false);}}/>
+  </View>;
 
+  if (finished) return <PageTransition route="report" reducedMotion={motion}><Report {...finished} sample={false} atTime={finished.at} savedNotes={finished.notes}
+    reviseNotes={next=>{const updated={...finished,notes:next};saveRun(updated);finish(updated);}}
+    close={()=>minimize(true)} again={()=>begin(edition)}/></PageTransition>;
 
-  if (!steps[index]) return <Report edition={edition} sample={false} prompts={notes}
-    visited={visited} elapsed={elapsed} replays={replays}
-    close={() => minimize(true)} again={() => begin(edition)} />;
-
-  return <Player edition={edition} index={index} resumed={resumed}
+  return <PageTransition route="player" reducedMotion={motion}><Player edition={edition} index={index} resumed={resumed}
     move={position => {
       if (steps[position]) visit(old => old.includes(position) ? old : [...old, position]);
+      if(position===steps.length){
+        const at=Date.now();
+        const run:Run={id:String(at),at,edition,visited,elapsed:elapsed.current,replays,prompts:notes,
+          notes:[...notes].sort((a,b)=>a-b).map(index=>({index,category:'Called line'}))};
+        saveRun(run);
+        finish(run);
+      }
       setIndex(position);
     }}
     onElapsed={addTime} onReplay={() => setReplays(n => n + 1)}
     prompt={() => setNotes(old => old.includes(index) ? old : [...old, index])}
-    minimize={() => { resume(true); minimize(true); }} />;
+    minimize={() => { resume(true); minimize(true); }} /></PageTransition>;
 }
 
 export default function App() {
   return <SafeAreaProvider><Practice /></SafeAreaProvider>;
 }
-
-const styles = StyleSheet.create({
-  page: { padding: 22, gap: 18 },
-  meta: { fontSize: 17, fontWeight: '600', color: '#425c39' },
-  title: { fontSize: 34, fontWeight: '700', color: '#19251b' },
-  body: { fontSize: 21, color: '#304033' },
-  button: { backgroundColor: '#355534', minHeight: 54, padding: 14, borderRadius: 14, justifyContent: 'center' },
-  label: { fontSize: 18, fontWeight: '600', color: 'white', textAlign: 'center' },
-});

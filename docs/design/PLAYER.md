@@ -27,6 +27,6 @@ Save work in progress under [explorations](explorations/README.md). The existing
 
 ## Native player prototype · December 29, 2026
 
-Scott supplied [recorded.html](../../mockups/recorded.html) as the player reference. [Player.tsx](../../src/rehearsal/Player.tsx) opens at the second of three paired exchanges from that Twelfth Night excerpt. Tap the handle to minimize and access Last Bus in either mode. Its blue cover is temporary. The three dots request a prompt. Showing all lines from options does not count as a prompt.
+Scott supplied [recorded.html](../../mockups/recorded.html) as the player reference. [Player.tsx](../../src/rehearsal/Player.tsx) offers the Twelfth Night excerpt from the library. Tap the handle to minimize and access Last Bus or imported productions. Its blue cover is temporary. The three dots request a prompt. Showing all lines from options does not count as a prompt.
 
-The recording preview simulates the indicator and rim without microphone access. Replay returns to the text cue. The backdrop is static and glass is simulated. Runs are in memory. Visual approval, device contrast and text scaling checks, screen reader testing, continuous script scrolling, paused line selection and actual audio remain open.
+The recording preview simulates the indicator and rim without microphone access. Replay returns to the text cue. Player and report use the selected cover or its palette behind native iOS Liquid Glass controls. Other devices and Reduce Transparency use opaque controls. Runs are in memory. Visual approval, device contrast and text scaling checks, screen reader testing, continuous script scrolling, paused line selection and actual audio remain open.

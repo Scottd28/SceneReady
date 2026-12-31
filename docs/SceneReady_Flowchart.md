@@ -12,9 +12,22 @@ flowchart TD
     Tabs --> Library
     Tabs --> Activity
     Tabs --> Account
-    Library --> Import[Import PDF or paste text]
-    Import --> Review[Review scenes and speakers]
-    Review --> Show[Script overview]
+    Library --> Name[Name show]
+    Name --> Cover[Choose cover color and artwork]
+    Cover --> Source{Add script}
+    Source -->|Selectable PDF| Extract[Extract text locally]
+    Source -->|Paste text| Extract
+    Source -->|Try sample| Extract
+    Extract -->|No selectable text| Paste[Paste or correct text]
+    Extract --> Imported[Review import summary]
+    Paste --> Imported
+    Imported --> Review[Review lines and manage scenes]
+    Review --> Correction[Edit lines or scenes]
+    Correction --> Review
+    Review --> Role[Choose actor role]
+    Imported --> Role
+    Role --> Ready[Confirm script]
+    Ready --> Show[Script overview]
     Library -->|Open saved show| Show
     Library -->|Resume| Player[Active rehearsal]
     Show --> Edit[Edit script]
