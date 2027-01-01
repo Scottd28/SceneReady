@@ -31,3 +31,7 @@ test('weekly stacks respect local calendar boundaries, year changes and previous
   assert.equal(current.flatMap(d=>d.items).length,2);
   assert.deepEqual(week(rows,-1,at)[6].items,[earlier]);
 });
+test('phrase labels are included in history filters',()=>{
+  const summary=describe({id:'r',at,edition,notes:[{index:0,category:'Needs review',marks:{2:'Paraphrased'}}]});
+  assert.ok(matches(summary,{note:'Paraphrased'},''));
+});

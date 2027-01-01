@@ -3,7 +3,7 @@ import { openDatabaseSync } from 'expo-sqlite';
 import { defaults } from './settings';
 
 const initial = {
-  name:'Scott Ruiz Gomez', photo:'', motion:false, solid:false,
+  onboarded:false, name:'Scott Ruiz Gomez', photo:'', motion:false, solid:false,
   speed:defaults.speed, delay:defaults.delay, lines:defaults.lines, directions:defaults.directions,
 };
 export type Preferences = typeof initial;

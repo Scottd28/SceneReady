@@ -1,14 +1,16 @@
 {
   "expo": {
     "name": "SceneReady",
+    "icon": "./assets/logo.png",
     "slug": "sceneready",
     "scheme": "sceneready",
     "version": "0.1.0",
     "platforms": ["ios", "android"],
-    "ios": { "bundleIdentifier": "com.scottruizgomez.sceneready" },
-    "android": { "package": "com.scottruizgomez.sceneready", "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.CAMERA"] },
+    "ios": { "deploymentTarget":"17.0", "bundleIdentifier": "com.scottruizgomez.sceneready" },
+    "android": { "package": "com.scottruizgomez.sceneready", "blockedPermissions": ["android.permission.CAMERA"] },
     "plugins": ["expo-dev-client",
-      ["expo-image-picker", {"photosPermission":"Choose a photo for your local SceneReady profile.","cameraPermission":false,"microphonePermission":false}],
-      ["expo-audio", {"microphonePermission":false,"recordAudioAndroid":false,"enableBackgroundPlayback":false}]]
+      ["expo-image-picker", {"photosPermission":"Choose a photo for your local SceneReady profile.","cameraPermission":false,"microphonePermission":"SceneReady transcribes your lines on this device when you choose Record or start hands-free rehearsal."}],
+      ["expo-audio", {"microphonePermission":"SceneReady transcribes your lines on this device when you choose Record or start hands-free rehearsal.","recordAudioAndroid":true,"enableBackgroundPlayback":false}],
+      ["expo-speech-recognition",{"microphonePermission":"SceneReady transcribes your lines on this device when you choose Record or start hands-free rehearsal.","speechRecognitionPermission":"SceneReady uses on-device speech recognition to let you review your spoken lines."}]]
   }
 }

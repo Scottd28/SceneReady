@@ -123,6 +123,10 @@ export default function Account({navigate}:{navigate:(tab:Tab)=>void}){
     return <View style={s.row}><Text style={[s.label,s.flex]}>{label}</Text><Text style={[s.meta,s.value]}>{value}</Text></View>;
   }
   return <SafeAreaView style={s.screen}>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {!!uri&&<Image accessible={false} source={{uri}} blurRadius={64} style={{width:'100%',height:'67%',transform:[{scale:1.15}]}}/>}
+      <View style={[StyleSheet.absoluteFill,{backgroundImage:'linear-gradient(180deg, #ffffff99 0%, #fcfaf5cc 32%, #fcfaf5 66%)'}]}/>
+    </View>
     <ScrollView contentContainerStyle={s.page}>
       <View style={s.bar}>
         <View style={s.side}/>
@@ -183,7 +187,7 @@ export default function Account({navigate}:{navigate:(tab:Tab)=>void}){
               <Text style={s.meta}>Stage directions are available in Full Scene.</Text>
             </>}
             {sheet==='voice' && <>
-              <Text style={s.meta}>Assign voices in Cast. Rehearsal currently uses text cues.</Text>
+              <Text style={s.meta}>Choose the system voice or download Reverb in Rehearsal Setup.</Text>
               <View style={s.group}>
                 {info('Local voice previews',String(samples.length))}
                 {info('Reverb','Not installed')}
@@ -194,12 +198,12 @@ export default function Account({navigate}:{navigate:(tab:Tab)=>void}){
               {toggle('motion','Reduce motion')}{toggle('solid','Reduce transparency')}
             </View>}
             {sheet==='privacy' && <>
-              <Text style={s.meta}>Your profile, scripts and rehearsal history stay on this device. No sign-in is required.</Text>
+              <Text style={s.meta}>Your profile, scripts and rehearsal history stay on this device. No sign-in is required. Android OCR may send non-content performance and usage metrics to Google; PDF pages and recognized text stay on this device.</Text>
               <View style={s.group}>
                 {info('Profile photo',uri?'Stored locally':'None')}
                 {info('Scripts and history','Stored locally')}
                 {info('Rehearsal recordings','None')}
-                {info('Microphone','Off')}
+                {info('Microphone','Optional per turn')}
               </View>
             </>}
             {!!error && <Text accessibilityRole="alert" style={s.remove}>{error}</Text>}
@@ -211,7 +215,7 @@ export default function Account({navigate}:{navigate:(tab:Tab)=>void}){
 }
 
 const s=StyleSheet.create({
-  flex:{flex:1},screen:{flex:1,backgroundColor:'#f7f7f0',backgroundImage:'linear-gradient(160deg, #d9e8de 0%, #eaf1e9 34%, #f5f6ef 66%, #fcfaf5 100%)'},
+  flex:{flex:1},screen:{flex:1,backgroundColor:'#c3d1ed'},
   page:{paddingHorizontal:20,paddingTop:10,paddingBottom:36},
   bar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',minHeight:48},
   side:{width:66,minHeight:44,alignItems:'flex-end',justifyContent:'center'},

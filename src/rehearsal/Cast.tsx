@@ -112,7 +112,7 @@ export default function Cast({show,cover,save,close}:{
           <Text style={[s.name,{color:accent}]}>Change</Text>
         </Pressable>
         <Text style={[s.name,{marginTop:24}]}>Supporting roles</Text>
-        <Text style={s.note}>{samples.length?'Preview a voice or tap a character to change it.':'Voice samples unavailable.'} Rehearsals use text cues.</Text>
+        <Text style={s.note}>{samples.length?'Preview a voice or tap a character to change it.':'Voice samples unavailable.'} Cast clips are previews. Reverb uses two English presets. Avery and Morgan share one, Ellis and Jules share the other.</Text>
         {search!==undefined && <TextInput autoFocus accessibilityLabel="Search supporting roles" placeholder="Search characters"
           value={search} onChangeText={value=>{stop();filter(value);}} style={s.search}/>}
         {others.map(name=>row(name,false))}

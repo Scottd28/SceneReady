@@ -1,21 +1,20 @@
+import { hasPack, removeWhisper, installWhisper } from './whisper';
+import { authorizeHandsFree } from './speech';
+import { hasReverbFiles, installed, installReverb, prepare, removeReverb } from './reverb';
+import { MaterialIcons } from '@expo/vector-icons';
 import { usePreferences, rehearsalDefaults } from './preferences';
-import { useEffect, useState } from 'react';
-import { AppState, Image, Platform, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, AppState, Platform, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { Art, palettes, type Cover } from './Artwork';
+import { CoverMotif, type Cover } from './Artwork';
 import { RoleList, samples, voiceIndex } from './Cast';
 import type { Show } from './importScript';
 import type { preview } from './edition';
 import { plan } from './plan';
 import { scales, scope, type Settings } from './settings';
 
-const icons = [
-  require('../../assets/setup/0.png'), require('../../assets/setup/1.png'),
-  require('../../assets/setup/2.png'), require('../../assets/setup/3.png'),
-  require('../../assets/setup/4.png'), require('../../assets/setup/5.png'),
-  require('../../assets/setup/6.png'), require('../../assets/setup/7.png'),
-];
+const icons = ['view-agenda','people-outline','menu-book','volume-up','speed','timer','forum','fast-forward'] as const;
 
 type Props = {
   show: Show;
@@ -52,13 +51,28 @@ function Sample({source, speed, delay, end}: {
 export default function Setup({show,cover,close,save,start}:Props) {
   const {motion}=usePreferences();
   const [prefs,setPrefs] = useState(()=>show.settings ?? rehearsalDefaults());
+  const [followCues,follow]=useState(show.settings?.followCues??true);
+  const [reviewAudio,review]=useState(false);
+  const [handsFree,hands]=useState(false);
+  const [reverb,setReverb]=useState(()=>installed()&&show.settings?.reverb!==false);
+  const [busy,progress]=useState('');
+  const job=useRef<AbortController|null>(null);
+  useEffect(()=>()=>job.current?.abort(),[]);
+  async function work(task:(signal:AbortSignal)=>Promise<void>,whisper=false){
+    if(job.current)return;
+    const controller=job.current=new AbortController();
+    announce('');progress('Preparing…');play(false);
+    try{await task(controller.signal);}
+    catch{if(!controller.signal.aborted&&whisper)announce("Whisper download failed. Retry when connected.");else if(!controller.signal.aborted){setReverb(false);announce('Reverb unavailable. Retry or start with the system voice.');}}
+    finally{job.current=null;progress('');}
+  }
   const [sheet,open] = useState<Sheet>();
   const [roles,choose] = useState(show.roles);
   const [notice,announce] = useState('');
   const [playing,play] = useState(false);
   const {width,fontScale} = useWindowDimensions();
   const stack = width/fontScale < 355;
-  const accent = typeof cover==='number' ? '#203a72' : palettes[show.palette]![0];
+  const accent = typeof cover==='number' ? '#112e78' : show.palette===9?'#873855':cover.colors[0];
   const names = [...new Set(show.scenes.flatMap(scene=>scene.lines.flatMap(l=>l.speaker?[l.speaker]:[])))];
   const support = names.find(n=>!show.roles.includes(n));
   const sample = samples[support ? voiceIndex(show,names,support) : 1];
@@ -83,22 +97,29 @@ export default function Setup({show,cover,close,save,start}:Props) {
     save({...show,roles});
     open(undefined);
   }
-  function begin() {
-    if(!selected) return;
+  function begin(quick=false) {
+    if(job.current||!selected) return;
     play(false);
-    const settings = {...prefs,sceneId:selected.id};
+    const settings = {...prefs,reverb,followCues,sceneId:selected.id};
     const steps = plan(show.scenes,show.roles,cue?{kind:'cue'}:{kind:'full',sceneId:selected.id},directions);
     save({...show,settings});
-    start({showId:show.id,title:show.title,cover,label:mode,steps,linesVisible:lines});
+    const launch=(audio:Record<number,string>)=>start({audio,reviewAudio,handsFree,followCues:!cue&&followCues,speed,delay,showId:show.id,title:show.title,cover,label:mode,steps,linesVisible:lines});
+    if(quick||!reverb)return launch({});
+    void work(async signal=>{
+      const audio=await prepare(steps,speed,speaker=>voiceIndex(show,names,speaker),signal,progress);
+      if(signal.aborted)return;
+      if(AppState.currentState==='active')launch(audio);
+      else announce('Cues ready. Tap Start to begin.');
+    });
   }
 
   function icon(index:number,color=accent) {
-    return <Image accessible={false} source={icons[index]} style={{width:21,height:21,tintColor:color}}/>;
+    return <MaterialIcons accessible={false} name={icons[index]} size={21} color={color}/>;
   }
   function picker(key:Sheet,label:string,value:string) {
     return <Pressable accessibilityRole="button" style={[s.row,stack && s.stack]} onPress={()=>present(key)}>
       <View style={s.inline}>{icon(key==='scope'?0:1)}<Text style={s.label}>{label}</Text></View>
-      <Text style={[s.value,{color:accent}]}>{value}  ›</Text>
+      <Text style={[s.value,!stack&&s.flex,{color:accent}]}>{value}</Text><MaterialIcons name="chevron-right" size={20} color={accent}/>
     </Pressable>;
   }
   function toggle(key:'lines'|'directions',label:string) {
@@ -125,25 +146,23 @@ export default function Setup({show,cover,close,save,start}:Props) {
             accessibilityLabel={(delta<0?'Decrease ':'Increase ')+label.toLowerCase()}
             disabled={next===undefined} onPress={()=>change({[key]:next})}
             style={({pressed})=>[s.tap,next===undefined && s.disabled,pressed && s.pressed]}>
-            <Text style={[s.sign,{color:accent}]}>{delta<0?'−':'+'}</Text>
+            <MaterialIcons name={delta<0?'remove':'add'} size={22} color={accent}/>
           </Pressable>;
         })}</View>
       </View>
     </View>;
   }
-  const heading = sheet==='roles'?'Your roles':sheet==='advance'?'Advancement':cue?'Included scenes':'Choose a scene';
+  const heading = sheet==='roles'?'Your roles':sheet==='advance'?'Voice & advancement':cue?'Included scenes':'Choose a scene';
   return <SafeAreaView style={[s.flex,{backgroundColor:accent}]} edges={['top']}>
     <StatusBar barStyle="light-content"/>
     <SafeAreaView style={[s.flex,s.paper]} edges={['bottom']}>
-      <ScrollView contentContainerStyle={{paddingBottom:12}}>
+      <ScrollView pointerEvents={busy?'none':'auto'} contentContainerStyle={{paddingBottom:12}}>
         <View style={[s.header,{backgroundColor:accent}]}>
-          <View style={[s.art,typeof cover!=='number' && {height:215}]}>
-             {typeof cover==='number'
-              ? <Image accessible={false} source={cover} style={{width:240,height:336}}/>
-              : <Art cover={cover} style={{width:'100%',height:'100%'}} back/>}
+          <View pointerEvents="none" style={s.art}>
+            <CoverMotif design={typeof cover==='number'?1:cover.design??0} color="#fff1d4"/>
           </View>
           <Pressable accessibilityLabel="Back" accessibilityRole="button" onPress={close} style={[s.tap,s.back]}>
-            <Text style={s.arrow} allowFontScaling={false}>‹</Text>
+            <MaterialIcons name="chevron-left" size={29} color="#fff1d4"/>
           </Pressable>
           <Text style={s.production}>{show.title}</Text>
           <Text accessibilityRole="header" style={s.title}>Rehearsal Setup</Text>
@@ -166,8 +185,9 @@ export default function Setup({show,cover,close,save,start}:Props) {
           {toggle('directions','Read stage directions')}
           <View style={[s.between,stack && s.stack]}>
             <Text accessibilityRole="header" style={s.section}>Cue timing</Text>
-            {sample!=null ? <Pressable accessibilityRole="button" style={s.action} onPress={()=>play(!playing)}>
-              <Text style={[s.strong,{color:accent}]}>{playing?'■  Stop sample':'▶  Play Sample'}</Text>
+            {sample!=null ? <Pressable accessibilityRole="button" style={[s.action,{flexDirection:'row',gap:4,marginTop:8}]} onPress={()=>play(!playing)}>
+              <MaterialIcons name={playing?'stop':'play-arrow'} size={20} color={accent}/>
+              <Text style={[s.strong,{color:accent}]}>{playing?'Stop sample':'Play Sample'}</Text>
             </Pressable> : <Text style={s.help}>Sample unavailable</Text>}
           </View>
           {timing('speed','Voice speed')}
@@ -175,15 +195,21 @@ export default function Setup({show,cover,close,save,start}:Props) {
         </View>
       </ScrollView>
       <View style={s.footer}>
-        <View style={s.action}>
+        {reverb&&!busy&&selected&&support&&<Pressable accessibilityRole="button" style={s.action} onPress={()=>begin(true)}>
+          <Text style={[s.strong,{color:accent}]}>Start now with system voice</Text>
+        </Pressable>}
+        {!!busy&&<Pressable style={s.action} onPress={()=>job.current?.abort()}><Text>Cancel preparation</Text></Pressable>}
+        {!busy&&<View style={s.action}>
           {playing && sample!=null ? <Sample source={sample} speed={speed} delay={delay} end={play}/> :
-            <Pressable accessibilityRole="button" onPress={()=>present('advance')} style={s.action}>
-              <Text style={s.detail}>Manual advance · Mic off  ⌄</Text>
+            <Pressable accessibilityRole="button" onPress={()=>present('advance')} style={[s.action,{flexDirection:'row',gap:4}]}>
+              <MaterialIcons name={handsFree?'mic':'mic-off'} color={accent} size={19}/>
+              <Text style={[s.strong,{color:accent,flexShrink:1,textAlign:'center'}]}>{handsFree?'Hands-free':followCues&&!cue?'Follow cues':'Manual'} · {reverb?'Reverb':'System voice'}</Text>
+              <MaterialIcons name="expand-more" color={accent} size={20}/>
             </Pressable>}
-        </View>
-        <Pressable accessibilityRole="button" disabled={!selected} onPress={begin}
+        </View>}
+        <Pressable accessibilityRole="button" disabled={!selected||!!busy} onPress={()=>begin()}
           style={({pressed})=>[s.start,{backgroundColor:accent},!selected && s.disabled,pressed && s.pressed]}>
-          <Text style={s.startText}>Start {mode}</Text>
+          <Text style={s.startText}>{busy||(handsFree?'Start hands-free':'Start '+mode)}</Text>
         </Pressable>
       </View>
     </SafeAreaView>
@@ -201,10 +227,49 @@ export default function Setup({show,cover,close,save,start}:Props) {
               <Text style={s.help}>Saving updates Cast for this production.</Text>
               <RoleList names={names} selected={roles} change={choose} color={accent}/>
             </> : sheet==='advance' ? <>
-              <Text style={s.strong}>Manual  ✓</Text>
-              <Text style={s.help}>Tap Next turn when you finish speaking. The microphone stays off.</Text>
-              <Text style={s.strong}>Automatic</Text>
-              <Text style={s.help}>Speech recognition is unavailable in this build.</Text>
+              <Text style={s.help}>Hands-free starts the mic on each turn. After speech, a 5-second pause moves on and flags unfinished lines as Dropped. Your report keeps text locally, without audio. Next is always available.</Text>
+              <View style={s.row}><Text style={s.strong}>Hands-free</Text>
+                <Switch accessibilityLabel="Hands-free" trackColor={{true:accent}} value={handsFree} disabled={!!busy} onValueChange={async enabled=>{
+                  if(!enabled)return hands(false);
+                  const ok=await authorizeHandsFree();
+                  hands(ok);announce(ok?'':'Offline recognition unavailable. Check mic access and US English language support.');
+                }}/>
+              </View>
+              {!cue&&!handsFree&&<>
+                <View style={s.row}>
+                  <Text style={s.strong}>Follow cues</Text>
+                  <Switch accessibilityLabel="Follow cues" value={followCues} disabled={!!busy} onValueChange={follow} trackColor={{true:accent}}/>
+                </View>
+                <Text style={s.help}>Play other characters in sequence. Tap Next after your own lines. The mic stays off unless you tap Record.</Text>
+              </>}
+              <Text style={s.section}>Offline recording</Text>
+              <Text style={s.help}>OpenAI Whisper · English. Base takes more space and may improve recognition. When installed, Base takes priority over Tiny.</Text>
+              {(['BASE','TINY'] as const).map(name=>{
+                const label=name==='BASE'?'Whisper Base':'Whisper Tiny';
+                const ready=hasPack(name);
+                return <Pressable key={name} accessibilityRole="button" style={s.action} disabled={!!busy} onPress={()=>ready
+                  ?Alert.alert('Remove '+label+'?','Your saved reports will stay on this device.',[{text:'Cancel'},{text:'Remove',onPress:()=>{removeWhisper(name);review(false);announce(label+' removed.');}}])
+                  :work(signal=>installWhisper(signal,progress,name),true)}>
+                  <Text style={[s.strong,{color:accent}]}>{ready?'Remove '+label:'Download '+label+(name==='BASE'?' · 259 MiB':' · 179 MiB')}</Text>
+                </Pressable>;
+              })}
+              {(hasPack('BASE')||hasPack('TINY'))&&<>
+                <View style={s.row}><Text style={s.strong}>Replay my takes in report</Text>
+                  <Switch accessibilityLabel="Replay my takes in report" value={reviewAudio} onValueChange={review} trackColor={{true:accent}}/>
+                </View>
+                <Text style={s.help}>Keep audio on this device for this run only. Closing the report or starting another run clears it.</Text>
+              </>}
+              <Text style={s.section}>Cue voice</Text>
+              <Text style={s.help}>{installed()?'Reverb installed · Two English voices':'Two English voices · 404 MiB download plus space for cues'}</Text>
+              <Text style={s.help}>Reverb TTS · Software Mansion · CC BY-NC 4.0</Text>
+              {installed()?<>
+                <View style={s.row}><Text style={s.strong}>Use Reverb</Text><Switch accessibilityLabel="Use Reverb" trackColor={{true:accent}} value={reverb} disabled={!!busy} onValueChange={setReverb}/></View>
+              </>:<Pressable style={s.action} disabled={!!busy} onPress={()=>work(async signal=>{
+                await installReverb(signal,progress);setReverb(installed());
+              })}><Text style={[s.strong,{color:accent}]}>Download Reverb</Text></Pressable>}
+              {hasReverbFiles()&&<Pressable style={s.action} disabled={!!busy} onPress={()=>Alert.alert('Remove Reverb?','This clears downloaded voices and prepared cues. Scripts and reports stay on this device.',[{text:'Cancel'},{text:'Remove',style:'destructive',onPress:()=>{removeReverb();setReverb(false);}}])}><Text style={s.label}>Remove Reverb and prepared cues</Text></Pressable>}
+              {!!busy&&<Pressable style={s.action} onPress={()=>job.current?.abort()}><Text>{busy} · Cancel</Text></Pressable>}
+              {!!notice&&<Text style={s.help}>{notice}</Text>}
             </> : <>
               {cue && <Text style={s.help}>Every scene with your roles is included once, in script order.</Text>}
               {available.map(scene=>cue ?
@@ -228,8 +293,8 @@ export default function Setup({show,cover,close,save,start}:Props) {
 
 const s=StyleSheet.create({
   flex:{flex:1},paper:{backgroundColor:'#fcfaf5'},
-  header:{paddingHorizontal:21,paddingTop:8,paddingBottom:14,overflow:'hidden'},
-  art:{position:'absolute',width:240,height:336,right:-26,bottom:-24,opacity:.5},
+  header:{paddingHorizontal:21,paddingTop:12,paddingBottom:18,overflow:'hidden'},
+  art:{position:'absolute',width:198,height:277,right:-40,bottom:-30,opacity:.32},
   production:{fontFamily:Platform.OS==='ios'?'Georgia':'serif',fontSize:19,color:'#fff1d4',marginTop:8,marginBottom:3},
   title:{fontSize:33,fontWeight:'700',letterSpacing:-1.2,color:'#fff1d4'},
   tap:{width:46,minHeight:44,alignItems:'center',justifyContent:'center'},
@@ -239,7 +304,7 @@ const s=StyleSheet.create({
   modes:{flexDirection:'row',backgroundColor:'#19191911',borderRadius:28,padding:3,marginBottom:7},
   mode:{flex:1,flexDirection:'row',gap:7,alignItems:'center',justifyContent:'center',minHeight:44,borderRadius:24},
   active:{backgroundColor:'white',boxShadow:'0 1px 5px #00000020'},
-  row:{minHeight:51,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,paddingVertical:5,
+  row:{minHeight:54,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,paddingVertical:5,
     borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:'#24180038'},
   between:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
   inline:{flexDirection:'row',alignItems:'center',gap:10},

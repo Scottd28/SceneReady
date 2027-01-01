@@ -54,7 +54,8 @@ SceneReady addresses that specific gap: bring a script, select a scene, hear the
 
 - Native iOS and Android app built with Expo / React Native.
 - Local script library and rehearsal history.
-- Import text-based PDF files; extract text and allow users to edit it.
+- Import PDF files with selectable or image-based text and allow users to edit extracted text.
+- Recognize printed text in image-based PDF pages on-device, without uploading scripts.
 - Basic scene and character parsing with manual correction.
 - Account screen with a local profile, editable display name, rehearsal preferences and access to settings. Persist changes across launches without requiring sign-in.
 - Cue Run and Full Scene modes with play, pause/stop, replay cue, adjustable cue delay, and playback speed.
@@ -68,7 +69,6 @@ SceneReady addresses that specific gap: bring a script, select a scene, hear the
 ### Later, only if the MVP is stable
 
 - Cloud sync or online accounts.
-- OCR for scanned/image-only PDFs.
 - User-created voice profiles and advanced delivery controls.
 - Exportable reports.
 - Teacher/director collaboration.
@@ -79,7 +79,10 @@ SceneReady addresses that specific gap: bring a script, select a scene, hear the
 ### 6.1 Script import and setup
 
 - The app must allow a user to choose a PDF through the platform file picker.
-- The first release supports PDFs with selectable text. If text extraction fails or returns too little text, show a clear message and keep the user’s original file available; OCR is not an MVP promise.
+- Extract selectable PDF text locally. When a page has no embedded text, run on-device OCR and add the recognized text to the editable script with its source page.
+- OCR must work offline after installation. Never upload the PDF, page images, or recognized text. Show page progress and let the user review and correct recognition errors before rehearsal.
+- Initial cross-platform OCR targets printed Latin-script text. Handwriting, unusual fonts, and complex layouts may need manual correction.
+- If no readable text can be extracted or recognized, show a clear message and offer paste or manual correction.
 - Extracted script text must be editable before rehearsal.
 - The app should identify likely character cues, dialogue, and scene headings, but must let the user correct those results.
 - Users must be able to create, rename, reorder, split, and merge scenes and assign lines to characters.
@@ -112,6 +115,7 @@ Both modes leave the actor’s lines for them to perform. Offer manual advance i
 - Support screen readers, scalable text, high contrast, and large touch targets.
 - Do not use color alone to communicate line status.
 - Provide clear permission explanations for microphone access.
+- Explain that Android OCR may send non-content performance and usage metrics, while PDF pages and recognized text stay on-device.
 - Rehearsal controls must remain easy to reach with one hand and provide visible state for playback and recording.
 - Support silent-mode behavior intentionally. On iOS, Expo’s native speech module does not produce sound while the device is in silent mode, so the app must disclose this or select an audio configuration that works for rehearsal.
 

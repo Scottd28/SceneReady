@@ -8,7 +8,7 @@ db.execSync('CREATE TABLE IF NOT EXISTS rehearsals (id TEXT PRIMARY KEY, at INTE
 export function saveRun(run:Run){
   // Retain the actual wording once per step, without repeating entire scenes or Metro asset IDs.
   const {cover,steps,...details}=run.edition;
-  const edition={...details,cover:typeof cover==='number'?null:cover,
+  const edition={...details,reviewAudio:false,cover:typeof cover==='number'?null:cover,
     steps:steps.map(step=>({...step,scene:{id:step.scene.id,title:step.scene.title,lines:[]}}))};
   db.runSync('INSERT OR REPLACE INTO rehearsals VALUES (?,?,?,?)',run.id,run.at,
     JSON.stringify(describe(run)),JSON.stringify({...run,edition}));

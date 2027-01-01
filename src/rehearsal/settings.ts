@@ -1,6 +1,8 @@
 import type { Scene } from './plan';
 
 export type Settings = {
+  reverb?:boolean;
+  followCues?:boolean;
   cue: boolean;
   sceneId?: string;
   lines: boolean;

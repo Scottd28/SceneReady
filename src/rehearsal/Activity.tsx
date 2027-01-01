@@ -71,7 +71,7 @@ export default function Activity({shows,production,navigate,paused,begin}:Props)
   if(run) return <Report {...run} sample={false} atTime={run.at} savedNotes={run.notes}
     initialCategory={filters.note==='any'?undefined:filters.note}
     reviseNotes={notes=>{const updated={...run,notes};saveRun(updated);view(updated);}}
-    close={()=>{refresh(history());view(undefined);}} again={()=>begin(run.edition)}/>;
+    close={()=>{refresh(history());view(undefined);}} again={()=>begin({...run.edition,handsFree:false})}/>;
 
   return <SafeAreaView style={s.screen}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>

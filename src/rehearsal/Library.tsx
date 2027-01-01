@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { MaterialIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Animated, Easing } from 'react-native';
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image, Modal, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text,
   TextInput, View, useWindowDimensions,
@@ -38,26 +41,25 @@ function EditionCover({ show, cover, width, height, compact = false }: {
       style={[s.cover, { width, height }, compact && s.compactCover]}/>;
   }
   const [base, light] = palettes[show.palette] ?? palettes[0];
-  const titleSize = Math.max(17, Math.min(width * (compact ? 0.105 : 0.12), compact ? 24 : 36));
+  const titleSize = Math.min(width*.18,width*1.15/Math.max(7,...show.title.split(/\s+/).map(word=>word.length)));
   return <View style={[s.cover, { width, height, backgroundColor: base }]}>
     {cover.imageUri && <Image accessible={false} source={{uri:cover.imageUri}} resizeMode="cover"
       style={StyleSheet.absoluteFill}/>}
     {cover.imageUri && <View pointerEvents="none" style={[StyleSheet.absoluteFill,{backgroundColor:'#1118'}]}/>}
-    {cover.design !== undefined ? <CoverMotif design={cover.design} color={cover.motifColor ?? light}/> :
+    {cover.imageUri ? null : cover.design !== undefined ? <CoverMotif design={cover.design} color={cover.motifColor ?? light}/> :
       [0, 1, 2, 3, 4].map(i => <View key={i} pointerEvents="none" style={{
       position: 'absolute', width: width * (0.9 + i * 0.15), height: width * (0.9 + i * 0.15),
       borderRadius: 999, borderWidth: compact ? 1 : 1.5, borderColor: light,
       opacity: 0.72, right: -width * (0.28 + i * 0.05), bottom: -width * (0.26 + i * 0.06),
     }}/>)}
     <View pointerEvents="none" style={s.spine}/>
-    {cover.titleVisible!==false&&<Text numberOfLines={3} style={[s.coverTitle, { color:cover.textColor ?? '#fff0cf',fontSize: titleSize, top: height * 0.09, left: width * 0.12 }]}>
-      {show.title}
-    </Text>}
-    {!!show.author && cover.titleVisible!==false&& <Text numberOfLines={2} style={[s.coverAuthor, {
-      color:cover.textColor ?? '#fff0cf',
-      fontSize: compact ? 10 : Math.max(11, Math.min(width * 0.058, 17)),
-      top: height * (show.title.length > 21 ? 0.36 : 0.25), left: width * 0.13,
-    }]}>{show.author}</Text>}
+    <View style={{position:'absolute',top:'6%',left:'11%',right:'6%',height:'36%'}}>
+      {cover.titleVisible!==false&&<Text allowFontScaling={false} adjustsFontSizeToFit numberOfLines={2}
+        style={[s.coverTitle,{color:cover.textColor??'#fff0cf',fontSize:titleSize,lineHeight:titleSize*1.05}]}>{show.title}</Text>}
+      {!!show.author&&cover.titleVisible!==false&&<Text numberOfLines={1} allowFontScaling={false}
+        style={[s.coverAuthor,{color:cover.textColor??'#ffeac6',fontSize:width*.055,marginTop:4}]}>{show.author}</Text>}
+    </View>
+    <View style={s.pageEdge}/>
   </View>;
 }
 
@@ -75,6 +77,7 @@ function sceneGroup(title: string) {
 export default function Library({
   shows, paused, navigate, importScript, setup, cast, lineNotes, setArchived, focusShowId,
 }: Props) {
+  const insets=useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const {motion}=usePreferences();
   const [selectedId, select] = useState(() =>
@@ -93,15 +96,35 @@ export default function Library({
   const activeShows = shows.filter(show => !show.archived);
   const selected = shows.find(show => show.id === selectedId && (overview || !show.archived))
     ?? activeShows[0] ?? shows[0];
+  const position=activeShows.findIndex(show=>show.id===selected?.id);
+  const rail=useRef(new Animated.Value(position)).current;
+  useEffect(()=>{
+    if(motion){rail.setValue(position);return;}
+    const slide=Animated.timing(rail,{toValue:position,duration:490,easing:Easing.bezier(.22,.82,.24,1),useNativeDriver:true});
+    slide.start();
+    return ()=>slide.stop();
+  },[position,motion,rail]);
   const activePaused = paused?.edition.showId === selected?.id ? paused : undefined;
   const recent = useMemo(() => selected
     ? history().find(run => run.showId === selected.id)
     : undefined, [selected?.id, paused?.index]);
   const currentScene = activePaused?.edition.steps[activePaused.index]?.scene.title;
   const lastScene = currentScene ?? recent?.scenes.at(-1);
-  const accent = selected ? palettes[selected.palette]?.[0] ?? '#153994' : '#153994';
-  const screenStyle = { backgroundImage: `linear-gradient(180deg, ${selected
-    ? palettes[selected.palette]?.[1] ?? '#bccdf6' : '#bccdf6'} 0%, ${paper} 72%)` };
+  const accent = selected?.id==='ring-demo'?'#153994':selected?.palette===9?'#873855':selected ? palettes[selected.palette]?.[0] ?? '#153994' : '#153994';
+  const wash=selected?.id==='ring-demo'?'#bccdf6':palettes[selected?.palette??4]?.[1]??'#bccdf6';
+  const previousWash=useRef(wash);
+  const fade=useRef(new Animated.Value(1)).current;
+  const [underlay,setUnderlay]=useState(wash);
+  useLayoutEffect(()=>{
+    setUnderlay(previousWash.current);
+    previousWash.current=wash;
+    fade.setValue(motion?1:0);
+    if(motion)return;
+    const transition=Animated.timing(fade,{toValue:1,duration:550,useNativeDriver:true});
+    transition.start();
+    return ()=>transition.stop();
+  },[wash,motion,fade]);
+  const gradient=(color:string)=>({backgroundImage:`linear-gradient(155deg, ${color} 0%, ${paper} 77%)`});
   const coverWidth = Math.min(width * 0.62, Math.max(180, (height - 360) * 0.5));
   const coverHeight = coverWidth * 1.4;
   const groups = useMemo(() => {
@@ -167,7 +190,7 @@ export default function Library({
     </SafeAreaView></PageTransition>;
   }
 
-  if (collection) return <PageTransition route="library-collection" reducedMotion={motion} direction={transitionDirection}><SafeAreaView style={[s.screen, screenStyle]}>
+  if (collection) return <PageTransition route="library-collection" reducedMotion={motion} direction={transitionDirection}><SafeAreaView style={s.screen}>
     <StatusBar barStyle="dark-content"/>
     <View style={s.header}>
       <Pressable accessibilityRole="button" onPress={() => { closeCollection(); search(''); }} style={s.headerAction}>
@@ -202,23 +225,33 @@ export default function Library({
   </SafeAreaView></PageTransition>;
 
   if (overview) {
+    const cover=coverFor(selected);
+    const picture=typeof cover==='number'?(selected.id==='ring-demo'?undefined:cover):cover.imageUri?{uri:cover.imageUri}:undefined;
+    const lettering=typeof cover==='number'?'white':cover.textColor??'#fff0cf';
     const activeCount = selected.scenes.filter(scene =>
       scene.lines.some(line => line.speaker && selected.roles.includes(line.speaker))).length;
-    return <PageTransition route={'production-'+selected.id} reducedMotion={motion} direction={transitionDirection}><SafeAreaView style={[s.screen, screenStyle]}>
+    return <PageTransition route={'production-'+selected.id} reducedMotion={motion} direction={transitionDirection}><View style={s.screen}>
       <StatusBar barStyle="light-content"/>
       <ScrollView ref={scroll} contentContainerStyle={s.overviewContent}>
-        <View style={[s.hero, { backgroundColor: accent }]}>
-          <EditionCover show={selected} cover={coverFor(selected)} width={width} height={290}/>
+        <View style={[s.hero,{height:300+insets.top, backgroundColor:typeof cover==='number'?(selected.id==='ring-demo'?'#112e78':accent):cover.colors[0]}]}>
+          {picture?<Image source={picture} style={StyleSheet.absoluteFill} blurRadius={32}/>:null}
+          {picture&&<View style={[StyleSheet.absoluteFill,{backgroundColor:'#0005'}]}/>}
+          {!picture&&<View style={{position:'absolute',width:265,height:371,right:-52,bottom:-48}}>
+            <CoverMotif design={typeof cover==='number'?1:cover.design??0} color={lettering}/>
+          </View>}
+          <View style={[s.heroType,{top:insets.top+66}]}>
+            <Text accessibilityRole="header" adjustsFontSizeToFit numberOfLines={2} style={[s.heroTitle,{color:lettering}]}>{selected.title}</Text>
+            {!!selected.author&&<Text numberOfLines={1} style={{fontFamily:'Georgia',fontSize:18,color:lettering}}>{selected.author}</Text>}
+          </View>
           <View pointerEvents="none" style={s.heroShade}/>
-          <View style={s.rail}>
+          <View style={[s.rail,{top:insets.top+6}]}>
             <Pressable accessibilityRole="button" accessibilityLabel="Back to Library"
               onPress={closeOverview} style={s.railButton}>
-              <Text style={s.railButtonText}>‹</Text>
+              <MaterialIcons name="chevron-left" size={28} color="white"/>
             </Pressable>
-            <Text numberOfLines={1} style={s.railTitle}>{selected.title}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Production details"
               onPress={() => details(true)} style={s.railButton}>
-              <Text style={s.railButtonText}>•••</Text>
+              <MaterialIcons name="more-horiz" size={26} color="white"/>
             </Pressable>
           </View>
         </View>
@@ -263,11 +296,11 @@ export default function Library({
           <Text style={s.body}>Select a scene to rehearse it from the beginning.</Text>
           {!activeCount && <Text style={s.meta}>Assign a role to a line in your script to start a rehearsal.</Text>}
           {groups.map(([group, items]) => <View key={group}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: expanded[group] !== false }}
+            {group!=='Scenes'&&<Pressable accessibilityRole="button" accessibilityState={{ expanded: expanded[group] !== false }}
               onPress={() => expand(old => ({ ...old, [group]: old[group] === false }))} style={s.groupHeader}>
               <Text style={s.groupTitle}>{group}</Text>
               <Text style={s.chevron}>{expanded[group] === false ? '›' : '⌄'}</Text>
-            </Pressable>
+            </Pressable>}
             {expanded[group] !== false && items.map(({ scene, index, hasRole }) => {
               const pausedInScene = activePaused?.edition.steps[activePaused.index]?.scene.id === scene.id;
               const rowTitle = scene.title.replace(/^(?:Act\s+[^,]+,\s*)?Scene\s+\d+\s*[-—:]?\s*/i, '').trim() || scene.title;
@@ -313,14 +346,13 @@ export default function Library({
           </View>
         </View>
       </Modal>
-    </SafeAreaView></PageTransition>;
+    </View></PageTransition>;
   }
 
-  const index = activeShows.findIndex(show => show.id === selected.id);
-  const previous = activeShows[index - 1];
-  const next = activeShows[index + 1];
   const status = lastScene ? shortRole(selected.roles) + ' · ' + lastScene : shortRole(selected.roles);
-  return <PageTransition route="library" reducedMotion={motion} direction={transitionDirection}><SafeAreaView style={[s.screen, screenStyle]}>
+  return <PageTransition route="library" reducedMotion={motion} direction={transitionDirection}><SafeAreaView style={s.screen}>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill,gradient(motion?wash:underlay)]}/>
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,gradient(wash),{opacity:fade}]}/>
     <StatusBar barStyle="dark-content"/>
     <View style={s.header}>
       <Text accessibilityRole="header" style={s.headerTitle}>Library</Text>
@@ -343,20 +375,19 @@ export default function Library({
         if (Math.abs(delta) > 46) move(delta < 0 ? 1 : -1);
         touchStart.current = undefined;
       }}>
-      {previous && <Pressable accessibilityRole="button" accessibilityLabel={'Select ' + previous.title}
-        onPress={() => select(previous.id)} style={[s.sideCover, { left: width * 0.12 - coverWidth * 0.82, width: coverWidth * 0.82,
-          height: coverHeight * 0.82, marginTop: -coverHeight * 0.41 }]}>
-        <EditionCover show={previous} cover={coverFor(previous)} width={coverWidth * 0.82} height={coverHeight * 0.82}/>
-      </Pressable>}
-      {next && <Pressable accessibilityRole="button" accessibilityLabel={'Select ' + next.title}
-        onPress={() => select(next.id)} style={[s.sideCover, { right: width * 0.12 - coverWidth * 0.82, width: coverWidth * 0.82,
-          height: coverHeight * 0.82, marginTop: -coverHeight * 0.41 }]}>
-        <EditionCover show={next} cover={coverFor(next)} width={coverWidth * 0.82} height={coverHeight * 0.82}/>
-      </Pressable>}
-      <Pressable accessibilityRole="button" accessibilityLabel={'Open ' + selected.title}
-        onPress={openOverview} style={[s.centerCover, { width: coverWidth, height: coverHeight }]}>
-        <EditionCover show={selected} cover={coverFor(selected)} width={coverWidth} height={coverHeight}/>
-      </Pressable>
+      {activeShows.map((book,i)=>{
+        if(Math.abs(i-position)>2)return null;
+        const centered=i===position;
+        const distance=width*.44+coverWidth*.41;
+        const translateX=rail.interpolate({inputRange:[i-1,i+1],outputRange:[distance,-distance]});
+        const scale=rail.interpolate({inputRange:[i-1,i,i+1],outputRange:[.82,1,.82],extrapolate:'clamp'});
+        return <Animated.View key={book.id} style={{position:'absolute',zIndex:centered?2:1,transform:[{translateX},{scale}]}}>
+          <Pressable accessibilityRole="button" accessibilityLabel={(centered?'Open ':'Select ')+book.title}
+            onPress={()=>centered?openOverview():select(book.id)}>
+            <EditionCover show={book} cover={coverFor(book)} width={coverWidth} height={coverHeight}/>
+          </Pressable>
+        </Animated.View>;
+      })}
     </View>
     <View style={s.summary}>
       <View style={s.dots}>
@@ -387,20 +418,7 @@ function Shortcut({ label, icon, onPress, accent }: {
   label: string; icon: 'script' | 'cast' | 'notes'; onPress: () => void; accent: string;
 }) {
   return <Pressable accessibilityRole="button" onPress={onPress} style={s.shortcut}>
-    <View accessible={false} style={s.shortcutIcon}>
-      {icon === 'script' ? <View style={[s.paperIcon, { borderColor: accent }]}>
-        <View style={[s.paperFold, { borderColor: accent }]}/>
-        <View style={[s.paperLine, { backgroundColor: accent }]}/>
-        <View style={[s.paperLine, s.paperLineShort, { backgroundColor: accent }]}/>
-      </View> : icon === 'cast' ? <View style={s.peopleIcon}>
-        <View style={[s.personHead, { borderColor: accent }]}/>
-        <View style={[s.personBody, { borderColor: accent }]}/>
-        <View style={[s.personHeadSmall, { borderColor: accent }]}/>
-      </View> : <View style={[s.noteIcon, { borderColor: accent }]}>
-        <View style={[s.noteLine, { backgroundColor: accent }]}/>
-        <View style={[s.noteLine, s.paperLineShort, { backgroundColor: accent }]}/>
-      </View>}
-    </View>
+    <MaterialIcons name={icon==='script'?'description':icon==='cast'?'people-outline':'speaker-notes'} color={accent} size={27}/>
     <Text style={s.shortcutText}>{label}</Text>
   </Pressable>;
 }
@@ -425,18 +443,19 @@ const s = StyleSheet.create({
   gridCell: { width: 9, height: 9, borderWidth: 2, borderColor: ink, borderRadius: 1 },
   carousel: { flex: 1, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
   cover: {
-    overflow: 'hidden', borderRadius: 7, boxShadow: '0 18px 20px #21170442, 0 3px 6px #21170445',
+    overflow: 'hidden', borderRadius: 4, boxShadow: '0 14px 18px #21170438, 0 3px 5px #21170445',
   },
   compactCover: { borderRadius: 5 },
   spine: {
-    position: 'absolute', top: 0, bottom: 0, left: '5%', width: '6%',
-    backgroundColor: '#fff2', borderRightWidth: 1, borderRightColor: '#0003',
+    position: 'absolute', top: 0, bottom: 0, left: 0, width:'8%',
+    backgroundImage:'linear-gradient(90deg, #ffffff40, #00000026 35%, #00000044 68%, #ffffff36 75%, #ffffff00)',
+  },
+  pageEdge:{position:'absolute',right:1,top:2,bottom:2,width:4,backgroundImage:'linear-gradient(90deg, #00000040, #fff0cf 40%, #e5dac3 80%, #00000055)',
   },
   coverTitle: {
-    position: 'absolute', right: '8%', color: '#fff0cf', fontFamily: 'Georgia',
-    fontWeight: '700', letterSpacing: -0.8,
+    color: '#fff0cf', fontFamily: 'Georgia', letterSpacing: -0.8,
   },
-  coverAuthor: { position: 'absolute', right: '8%', color: '#fff0cf', fontFamily: 'Georgia' },
+  coverAuthor: { color: '#fff0cf', fontFamily: 'Georgia' },
   sideCover: { position: 'absolute', zIndex: 1, top: '50%', opacity: 0.96 },
   centerCover: {
     zIndex: 2, alignSelf: 'center', borderRadius: 7,
@@ -476,7 +495,9 @@ const s = StyleSheet.create({
   body: { color: muted, fontSize: 16, lineHeight: 23 },
   overviewContent: { paddingBottom: 122 },
   hero: { height: 290, overflow: 'hidden' },
-  heroShade: { ...StyleSheet.absoluteFill, backgroundColor: '#08102535' },
+  heroType:{position:'absolute',left:22,right:'25%'},
+  heroTitle:{fontFamily:'Georgia',fontSize:54,lineHeight:56,letterSpacing:-1.9},
+  heroShade: { position:'absolute',bottom:0,left:0,right:0,height:102,backgroundImage:'linear-gradient(180deg, #fcfaf500, #fcfaf5)' },
   rail: {
     position: 'absolute', left: 16, right: 16, top: 7, flexDirection: 'row',
     alignItems: 'center', justifyContent: 'space-between',
@@ -487,7 +508,7 @@ const s = StyleSheet.create({
   },
   railButtonText: { color: 'white', fontSize: 26, fontWeight: '600' },
   railTitle: { flex: 1, color: 'white', fontSize: 16, fontWeight: '600', textAlign: 'center', marginHorizontal: 8 },
-  overviewBody: { paddingHorizontal: 21, paddingBottom: 18, marginTop: -16 },
+  overviewBody: { paddingHorizontal: 21, paddingBottom: 18, marginTop: 0 },
   overviewTitle: { color: ink, fontSize: 19, lineHeight: 25, fontWeight: '700', marginBottom: 10 },
   pausedLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   modePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
@@ -496,18 +517,7 @@ const s = StyleSheet.create({
   secondaryText: { fontSize: 17, fontWeight: '600' },
   shortcuts: { flexDirection: 'row', justifyContent: 'space-around', marginTop: 9, marginBottom: 19 },
   shortcut: { flex: 1, minHeight: 70, alignItems: 'center', justifyContent: 'center', gap: 5 },
-  shortcutIcon: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
-  shortcutText: { color: ink, fontSize: 15 },
-  paperIcon: { width: 21, height: 26, borderWidth: 2, borderRadius: 2, paddingTop: 9, alignItems: 'center', gap: 3 },
-  paperFold: { position: 'absolute', top: -1, right: -1, width: 8, height: 8, borderLeftWidth: 2, borderBottomWidth: 2 },
-  paperLine: { height: 2, width: 11 },
-  paperLineShort: { width: 7, alignSelf: 'flex-start', marginLeft: 4 },
-  peopleIcon: { width: 31, height: 28 },
-  personHead: { position: 'absolute', top: 0, left: 4, width: 10, height: 10, borderWidth: 2, borderRadius: 6 },
-  personBody: { position: 'absolute', bottom: 0, left: 0, width: 20, height: 12, borderWidth: 2, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderBottomWidth: 0 },
-  personHeadSmall: { position: 'absolute', top: 3, right: 0, width: 8, height: 8, borderWidth: 2, borderRadius: 5 },
-  noteIcon: { width: 28, height: 22, borderWidth: 2, borderRadius: 3, paddingTop: 6, paddingHorizontal: 4, gap: 3 },
-  noteLine: { height: 2, width: 15 },
+  shortcutText:{color:ink,fontSize:15},
   sceneHeading: { marginTop: 17, marginBottom: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   filter: { minHeight: 42, paddingHorizontal: 13, borderRadius: 24, borderWidth: 1, borderColor: '#19191824', justifyContent: 'center' },
   filterText: { color: '#153994', fontSize: 14, fontWeight: '600' },

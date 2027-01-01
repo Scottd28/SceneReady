@@ -16,6 +16,7 @@ const ring: Scene = {
 
 // The supplied excerpt displays each exchange as one cue/response page.
 export const preview = {
+  reviewAudio:false, followCues:false, handsFree:false, audio:{} as Record<number,string>, speed:1, delay:0.5,
   showId: 'ring-demo', linesVisible: false, title: 'Twelfth Night', cover: require('../../assets/player/night.png') as Cover,
   label: 'Full Scene', steps: plan([ring], 'Viola', {kind: 'full', sceneId: ring.id})
     .filter(step => step.kind === 'actor'),

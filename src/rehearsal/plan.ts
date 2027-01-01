@@ -1,4 +1,4 @@
-export type Line = { id: string; speaker: string | null; text: string; page?: number };
+export type Line = { id: string; speaker: string | null; text: string; page?: number; passage?:boolean };
 export type Scene = { id: string; title: string; lines: Line[] };
 export type Mode = { kind: 'cue' } | { kind: 'full'; sceneId: string };
 export type Step = {

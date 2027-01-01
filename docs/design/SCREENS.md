@@ -6,19 +6,19 @@ Approved refers to the visual scope in the handoff. Open means there is no recor
 
 | Screen or state | Purpose | Design | Prototype evidence |
 |---|---|---|---|
-| Onboarding | Explain local use and accessible setup | Open | Absent |
+| Onboarding | Explain local use and accessible setup | Open | [Three-step mockup](../../mockups/SceneReady-Onboarding%281%29.html) and native first-run walkthrough with an optional spoken cue, line visibility and direct import |
 | Library | Browse active productions and resume | Approved D05 | [Carousel](approved/library.png), native [Library](../../src/rehearsal/Library.tsx) |
 | All Scripts | Find, select or restore a production | Approved D05 | [Collection](approved/collection.png), native search and active/archive groups |
 | Compact list | Browse with less artwork | Open | Absent |
-| Import | Prepare a production in a guided sheet without leaving Library | Open | [Import reference](../../mockups/import.html); native name, six cover palettes and motifs, app-private photo cover, selectable-text PDF, paste and sample paths |
+| Import | Prepare a production in a guided sheet without leaving Library | Open | [Import reference](../../mockups/import.html); native floating title sheet, Low Tide sample title, six color swatches and six original SVG motifs, optional playwright on Import Script, app-private photo cover, selectable-text and scanned PDFs with on-device OCR, paste and sample paths |
 | Import summary and script editor | Review parsed scenes and characters, correct dialogue and speakers, and organize scenes | Open | Native summary, line editor, stage directions, scene rename/reorder/split/merge, add/remove lines and role choice |
 | Production Overview | Resume or start a run and access the script, cast and notes | Approved D06 | [Overview](approved/overview.png), native [Library](../../src/rehearsal/Library.tsx) |
 | Act and scene list | Filter by role, inspect paused runs and select a scene | Approved within overview D06 | [Scrolled overview](approved/scenes.png), native scene rows and role filter |
 | Cast and voices | Select one or more roles, assign and preview voices | Open | [Cast reference](../../mockups/cast.html) and native multi-select roster |
 | New Rehearsal | Choose one scene or all applicable cues | Approved D07 | [Picker](approved/mode-picker.png) |
 | Scene choice and cue confirmation | Confirm scope and preserve paused runs | Open | Follow-up dialogs |
-| Rehearsal settings and audio preparation | Mode, scenes, roles, visibility, directions and cue timing | Open | [Setup v2](../../mockups/SceneReady-Setup-v2.html) and [native setup](../../src/rehearsal/Setup.tsx). Manual advancement and sample audio only. |
-| Rehearsal Player | Follow dialogue and control the run | **Unresolved D09** | Native [Player](../../src/rehearsal/Player.tsx) follows the recorded mockup; recording remains an explicitly labeled visual preview with no microphone capture |
+| Rehearsal settings and audio preparation | Mode, scenes, roles, visibility, directions and cue timing | Open | [Setup v2](../../mockups/SceneReady-Setup-v2.html) and [native setup](../../src/rehearsal/Setup.tsx). Manual, mic-off Follow cues or opt-in hands-free advancement, optional Reverb download and local cue preparation. |
+| Rehearsal Player | Follow dialogue and control the run | **Unresolved D09** | Native [Player](../../src/rehearsal/Player.tsx) follows the recorded mockup; Record requests one turn of on-device transcription. Hands-free waits for a full normalized response match. Review appears after rehearsal |
 | Hidden line reveal | Request a prompt without previewing the answer | Concept approved D08 | Absent |
 | Paused and minimized player | Stop capture, resume or begin another attempt | Open | In-memory resume only |
 | Report and note detail | Review annotated dialogue, correct or dismiss notes | Open | Sample completion message |
@@ -47,8 +47,8 @@ flowchart TD
 
 For complete navigation including Activity and Account see the [flowchart](../SceneReady_Flowchart.md).
 
-Primary screen changes and Library overview/collection changes use a short directional fade-and-slide. Import stays above the mounted Library as a bottom sheet; its wizard steps slide between states. The saved reduced-motion preference bypasses these transitions and the sheet animation.
+The Library carousel moves and scales neighboring books together. The overview scales in and player turns move vertically. Account uses a blurred local photo fading into paper, with a neutral fallback. Import stays above the mounted Library as a bottom sheet; its wizard steps slide between states. The saved reduced-motion preference bypasses these transitions and the sheet animation.
 
 ### Native report exploration · December 29, 2026
 
-[Report reference](../../mockups/report.html) and [Expo implementation](../../src/rehearsal/Report.tsx) remain open for review. Finish a run for its summary or minimize the player and select Sample report for the supplied Twelfth Night comparisons. Only the sample contains simulated Heard text. The ring measures the share of distinct actor turns reached without requesting a prompt, including turns with visible lines. It does not measure speech accuracy. Revising a label or dismissing a note leaves prompt history intact. Practice with cue returns to the selected note. Completed reports and note edits persist locally. Sample report edits stay in memory.
+[Report reference](../../mockups/report.html) and [Expo implementation](../../src/rehearsal/Report.tsx) remain open for review. Finish a run for its summary or minimize the player and select Sample report for the supplied Twelfth Night comparisons. Sample Heard text is simulated. Other Heard text comes from optional on-device recognition. New reports compare recorded transcripts to script attempts, separately identify unaided matches, count every prompt, and exclude missing transcripts from the denominator. Differences are underlined for review. Legacy reports show prompt use only. Consecutive lines in a single turn count separately as lines. Revising a label or dismissing a note leaves prompt history intact. Practice with cue returns to the selected note. Completed reports and note edits persist locally. Sample report edits stay in memory.

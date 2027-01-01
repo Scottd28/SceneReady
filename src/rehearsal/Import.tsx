@@ -1,28 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  Keyboard, useWindowDimensions, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { requireNativeModule } from 'expo';
+import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
+import { requireNativeModule, type NativeModule } from 'expo';
 import * as Picker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 import { openDatabaseSync } from 'expo-sqlite';
 import {
-  Art, coverDesigns, importPaletteNames, importPaletteOffset, palettes, type Cover,
+  Art, CoverMotif, coverDesigns, importPaletteNames, importPaletteOffset, palettes, type Cover,
 } from './Artwork';
 import { parseScript, type Show } from './importScript';
 import type { Line, Scene } from './plan';
 import { demos } from './edition';
 import { usePreferences } from './preferences';
 import { PageTransition } from './Transitions';
+import { MaterialIcons } from '@expo/vector-icons';
 
 const db=openDatabaseSync('library.sqlite');
 db.execSync('CREATE TABLE IF NOT EXISTS productions (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
 let importSequence=0;
 type Stage='name'|'cover'|'source'|'paste'|'reading'|'imported'|'review'|'manage'|'line'|'role'|'ready';
 type LineRef={sceneId:string;lineId:string};
+type ReadProgress={requestId:string;page:number;totalPages:number};
+type ScriptReaderModule=NativeModule<{onReadProgress:(progress:ReadProgress)=>void}> & {
+  readPages?:(uri:string,requestId:string,first:number,last:number,spread:boolean)=>Promise<string[]>;
+  addListener:(eventName:'onReadProgress',listener:(progress:ReadProgress)=>void)=>{remove:()=>void};
+};
 const sampleScript=`SCENE 1
 [The tide is out. A bell sounds across the bay.]
 MARA: You moved the boat.
@@ -89,12 +95,20 @@ export default function Import({visible,close,onComplete}:{
   const [design,pickDesign]=useState(0);
   const [coverImage,setCoverImage]=useState<string|undefined>(undefined);
   const [coverShowTitle,setCoverShowTitle]=useState(true);
+  const [reviewPage,setReviewPage]=useState(0);
+  const [first,fromPage]=useState('');
+  const [last,toPage]=useState('');
+  const [spread,setSpread]=useState(false);
+  const [clean,setClean]=useState(true);
+  const [analysis,setAnalysis]=useState('');
+  const [solo,setSolo]=useState(false);
   const [raw,edit]=useState('');
   const [scenes,setScenes]=useState<Scene[]>([]);
   const [actorRole,chooseRole]=useState('');
   const [lineRef,setLineRef]=useState<LineRef|undefined>(undefined);
   const [error,warn]=useState('');
   const [busy,setBusy]=useState(false);
+  const [readProgress,setReadProgress]=useState<ReadProgress>();
   const job=useRef(0);
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const committed=useRef(false);
@@ -104,7 +118,8 @@ export default function Import({visible,close,onComplete}:{
     scene.lines.flatMap(line=>line.speaker?[line.speaker]:[])))],[scenes]);
   const selectedPalette=palette;
   const colors=palettes[selectedPalette]??palettes[0];
-  const accent=palette===importPaletteOffset+5?'#873855':colors[0];
+  const window=useWindowDimensions();
+  const insets=useSafeAreaInsets();
   const cover={
     title:title.trim()||'Your show',colors,design,
     imageUri:coverImage?new File(Paths.document,coverImage).uri:undefined,
@@ -118,13 +133,15 @@ export default function Import({visible,close,onComplete}:{
   const currentScene=lineRef?scenes.find(scene=>scene.id===lineRef.sceneId):undefined;
 
   useEffect(()=>{
+    if(!visible)setStage('name');
     if(visible){
       committed.current=false;
       job.current++;
       setId(Date.now().toString(36)+'-'+(++importSequence).toString(36));
       setStage('name');setTrail([]);setDirection('forward');
       name('');credit('');pickPalette(importPaletteOffset);pickDesign(0);
-      setCoverImage(undefined);setCoverShowTitle(true);coverRef.current=undefined;
+      setCoverImage(undefined);setCoverShowTitle(true);coverRef.current=undefined;setReadProgress(undefined);
+      fromPage('');toPage('');setSpread(false);setSolo(false);setClean(true);setAnalysis('');
       edit('');setScenes([]);chooseRole('');setLineRef(undefined);warn('');setBusy(false);
     }else if(!committed.current){
       job.current++;
@@ -160,13 +177,31 @@ export default function Import({visible,close,onComplete}:{
     if(timer.current)clearTimeout(timer.current);
     close();
   }
-  function parseText(text:string){
-    const result=parseScript(text,id);
+  function parseText(text:string,asSolo=solo,detect=false){
+    edit(text);
+    let result=parseScript(text,id,asSolo,clean);
+    const counts=new Map<string,number>();
+    for(const scene of result.scenes)for(const line of scene.lines){
+      if(line.speaker)counts.set(line.speaker,(counts.get(line.speaker)??0)+1);
+    }
+    const likelySolo=detect&&!asSolo&&result.labels.length>=3&&!/^[A-Z][A-Z '-]{0,30}[:.]\s+\S/m.test(text)&&
+      ![...counts.values()].some(count=>count>=3);
+    if(likelySolo){
+      setSolo(true);
+      result=parseScript(text,id,true,clean);
+    }
+    setAnalysis([
+      likelySolo?'No recurring speakers found. Using Solo text.':'',
+      result.removed?result.removed+' publishing or title lines excluded.':'',
+      result.labels.length?result.labels.length+' numbered section markers found.':'',
+      result.labels[0]&&result.labels[0]>1?'First marker is '+result.labels[0]+'. Check the opening.':'',
+      result.gaps.length?'Check for missed breaks before sections '+result.gaps.join(', ')+'.':'',
+    ].filter(Boolean).join(' '));
     if(!result.roles.length){
       warn('No character dialogue was found. Add a speaker and line, such as MARA: Hello.');
       return false;
     }
-    edit(text);
+    setReviewPage(0);
     setScenes(result.scenes);
     chooseRole(result.roles[0]??'');
     warn('');
@@ -175,6 +210,7 @@ export default function Import({visible,close,onComplete}:{
   function startSample(){
     const token=++job.current;
     setBusy(true);
+    setReadProgress(undefined);
     setDirection('forward');
     setStage('reading');
     if(!trail.includes('source'))setTrail(previous=>[...previous,stage]);
@@ -182,14 +218,22 @@ export default function Import({visible,close,onComplete}:{
     if(!author.trim())credit('Nora Vale');
     timer.current=setTimeout(()=>{
       if(token!==job.current)return;
-      if(parseText(sampleScript))replaceStage('imported');
+      if(parseText(sampleScript,false))replaceStage('imported');
       else replaceStage('paste');
       setBusy(false);
     },motion?0:420);
   }
   async function readPdf(){
+    const start=Number(first||1),end=Number(last);
+    if(!/^\d{0,6}$/.test(first)||!/^\d{0,6}$/.test(last)||start<1||(last&&end<start)){
+      warn('Enter a valid PDF page range starting at 1 or later.');
+      return;
+    }
     const token=++job.current;
+    const requestId=token.toString();
+    let removeProgress:(()=>void)|undefined;
     setBusy(true);warn('');
+    setReadProgress(undefined);
     setDirection('forward');
     setTrail(previous=>[...previous,stage]);
     setStage('reading');
@@ -203,37 +247,61 @@ export default function Import({visible,close,onComplete}:{
       }
       const asset=file.assets[0];
       if(!asset)throw new Error('The selected PDF was not available.');
-      const reader=requireNativeModule<{read:(uri:string)=>Promise<string[]>}>('ScriptReader');
-      const pages=await reader.read(asset.uri);
+      const reader=requireNativeModule<ScriptReaderModule>('ScriptReader');
+      if(!reader.readPages){
+        replaceStage('source');
+        warn('Rebuild the development app to use the updated PDF reader.');
+        return;
+      }
+      const subscription=reader.addListener('onReadProgress',progress=>{
+        if(progress.requestId===requestId&&token===job.current)setReadProgress(progress);
+      });
+      removeProgress=()=>subscription.remove();
+      const pages=await reader.readPages(asset.uri,requestId,start,end,spread);
       if(token!==job.current)return;
-      const text=pages.map((page,index)=>'[Page '+(index+1)+']\n'+page).join('\n');
-      if(!text.trim())throw new Error('This PDF contains no selectable text.');
-      if(!title.trim())name(asset.name.replace(/\.pdf$/i,''));
-      if(parseText(text))replaceStage('imported');
-      else{
-        warn('No character dialogue was found in this PDF. Paste the script text below or try another file.');
+      const text=pages.map((page,index)=>'[Page '+(index+start)+']\n'+page).join('\n');
+      if(!pages.length){
+        replaceStage('source');
+        warn('That range is outside this PDF.');
+        return;
+      }
+      if(!pages.some(page=>page.trim())){
         replaceStage('paste');
+        warn('No readable text was recognized. Try a clearer scan, a text-based PDF, or paste the script instead.');
+        return;
+      }
+      if(!title.trim())name(asset.name.replace(/\.pdf$/i,''));
+      if(parseText(text,solo,true))replaceStage('imported');
+      else{
+        replaceStage('paste');
+        warn('No speakers found. Try Solo text or edit the extracted lines below.');
       }
     }catch{
       if(token===job.current){
-        warn('Couldn’t read selectable text from this PDF. Paste the script below or choose another file.');
         replaceStage('paste');
+        warn('Couldn’t read this PDF. Try another file or paste the script text instead.');
       }
     }finally{
-      if(token===job.current)setBusy(false);
+      removeProgress?.();
+      if(token===job.current){
+        setBusy(false);
+        setReadProgress(undefined);
+      }
     }
   }
   async function choosePhoto(){
     setBusy(true);warn('');
     let destination:File|undefined;
     try{
+      const token=job.current;
       const result=await launchImageLibraryAsync({
         mediaTypes:['images'],allowsEditing:true,aspect:[5,7],quality:0.85,
       });
-      if(result.canceled||!result.assets[0])return;
+      if(token!==job.current||result.canceled||!result.assets[0])return;
       const source=new File(result.assets[0].uri);
       destination=new File(Paths.document,'cover-'+id+'-'+Date.now()+(source.extension||'.jpg'));
       await source.copy(destination);
+      if(token!==job.current){destination.delete();return;}
       const previous=coverImage;
       setCoverImage(destination.name);
       coverRef.current=destination.name;
@@ -330,15 +398,10 @@ export default function Import({visible,close,onComplete}:{
   }
   function footer(){
     switch(stage){
-      case 'name':return action('Choose a cover',()=>{
-        if(!title.trim())return warn('Enter a title for your show.');
-        go('cover');
-      });
-      case 'cover':return action('Choose a script',()=>go('source'));
       case 'paste':return action('Read script',()=>{
         if(parseText(raw))replaceStage('imported');
       },'primary',busy);
-      case 'reading':return <Text accessibilityLiveRegion="polite" style={s.loading}>Finding scenes and speakers…</Text>;
+      case 'reading':return null;
       case 'imported':return <>
         {action('Review lines',()=>go('review'),'secondary')}
         {action('Choose your role',()=>go('role'), 'primary',roleNames.length===0)}
@@ -357,74 +420,19 @@ export default function Import({visible,close,onComplete}:{
       default:return null;
     }
   }
+  function option(label:string,value:boolean,set:(v:boolean)=>void){
+    return <Pressable style={s.link} accessibilityRole="checkbox" accessibilityState={{checked:value}} onPress={()=>set(!value)}>
+      <MaterialIcons name={value?'check-box':'check-box-outline-blank'} size={22} color={accent}/>
+      <Text style={s.linkText}>{label}</Text>
+    </Pressable>;
+  }
   function stageContent(){
-    if(stage==='name')return <>
-      <Text style={s.prompt}>What should we call this show?</Text>
-      <Text style={s.body}>You can change its title and playwright later.</Text>
-      <TextInput autoFocus accessibilityLabel="Show title" placeholder="Show title"
-        returnKeyType="next" style={s.field} value={title} onChangeText={name}/>
-      <TextInput accessibilityLabel="Playwright" placeholder="Playwright (optional)"
-        style={s.field} value={author} onChangeText={credit}/>
-      {errorText()}
-    </>;
-    if(stage==='cover')return <>
-      <Text style={s.prompt}>Choose a cover</Text>
-      <Text style={s.body}>Give this production its own look. You can change it later.</Text>
-      <Art cover={cover} style={s.book}/>
-      <Text accessibilityRole="header" style={s.section}>Color</Text>
-      <View style={s.paletteGrid}>
-        {importPaletteNames.map((label,index)=>{
-          const value=importPaletteOffset+index;
-          const checked=palette===value;
-          return <Pressable key={label} accessibilityRole="radio" accessibilityState={{checked}}
-            accessibilityLabel={label+' cover color'} onPress={()=>pickPalette(value)} style={s.paletteChoice}>
-            <View style={[s.swatch,{backgroundColor:palettes[value]?.[0]}]}>
-              {checked&&<Text style={s.check}>✓</Text>}
-            </View>
-            <Text style={s.choiceLabel}>{label}</Text>
-          </Pressable>;
-        })}
-      </View>
-      <Text accessibilityRole="header" style={s.section}>Artwork</Text>
-      <View style={s.designGrid}>
-        {coverDesigns.map((label,index)=><Pressable key={label} accessibilityRole="radio"
-          accessibilityState={{checked:design===index}} onPress={()=>pickDesign(index)}
-          style={[s.designChoice,design===index&&{borderColor:accent,borderWidth:2}]}>
-          <View style={[s.designPreview,{backgroundColor:colors[0]}]}>
-            <Art cover={{...cover,design:index}} style={StyleSheet.absoluteFill}/>
-          </View>
-          <Text style={s.choiceLabel}>{label}</Text>
-        </Pressable>)}
-      </View>
-      <View style={s.photoActions}>
-        {action(coverImage?'Replace photo cover':'Use a photo',choosePhoto,'secondary',busy)}
-        {!!coverImage&&action('Remove photo',()=>{removeCover(coverImage);setCoverImage(undefined);coverRef.current=undefined;setCoverShowTitle(true);},'secondary',busy)}
-      </View>
-      {!!coverImage&&<Pressable accessibilityRole="checkbox" accessibilityState={{checked:coverShowTitle}}
-        onPress={()=>setCoverShowTitle(value=>!value)} style={s.roleRow}>
-        <Text style={[s.body,s.flex]}>Include show title on cover</Text>
-        <View style={[s.checkBox,coverShowTitle&&{backgroundColor:accent,borderColor:accent}]}>
-          {coverShowTitle&&<Text style={s.check}>✓</Text>}
-        </View>
-      </Pressable>}
-      {errorText()}
-    </>;
-    if(stage==='source')return <>
-      <Text style={s.prompt}>How would you like to add it?</Text>
-      <Text style={s.body}>PDF import supports selectable text. Scanned PDFs are not read yet.</Text>
-      <Art cover={cover} style={s.bookSmall}/>
-      {busy?<Text accessibilityLiveRegion="polite" style={s.loading}>Reading script…</Text>:<>
-        {action('Choose PDF',readPdf,'primary',Platform.OS==='android'&&Number(Platform.Version)<35)}
-        {Platform.OS==='android'&&Number(Platform.Version)<35&&
-          <Text style={s.note}>PDF text extraction needs Android 15 or later. You can paste the script instead.</Text>}
-        {action('Paste script text',()=>go('paste'),'secondary')}
-        {action('Try sample · Low Tide',startSample,'secondary')}
-      </>}
-      {errorText()}
-    </>;
     if(stage==='paste')return <>
-      <Text style={s.prompt}>Paste script text</Text>
-      <Text style={s.body}>Use a character name before each line, like MARA: Hello. Put stage directions in brackets.</Text>
+      <Text style={s.prompt}>Script text</Text>
+      {option('Solo text · no speaker labels',solo,setSolo)}
+      {option('Detect sections and exclude credits',clean,setClean)}
+      <Text style={s.body}>{solo?'Numbered sections can span pages. Insert Scene 2 on its own line to correct a missed break.':'Label dialogue like MARA: Hello. Put stage directions in brackets.'}</Text>
+      {!!scenes.length&&<Text style={s.note}>Reading again replaces any line and scene edits in this draft.</Text>}
       <TextInput multiline accessibilityLabel="Script text" autoCorrect={false} editable={!busy}
         placeholder={'SCENE 1\n[The door opens.]\nMARA: Who’s there?\nELI: Just me.'}
         style={[s.field,s.scriptField]} value={raw} onChangeText={edit}/>
@@ -433,7 +441,9 @@ export default function Import({visible,close,onComplete}:{
     if(stage==='reading')return <View style={s.reading}>
       <Art cover={cover} style={s.bookSmall}/>
       <Text style={s.prompt}>Reading script</Text>
-      <Text accessibilityLiveRegion="polite" style={s.body}>Finding scenes and speakers…</Text>
+      <Text accessibilityLiveRegion="polite" style={s.body}>
+        {readProgress?`Reading page ${readProgress.page} of ${readProgress.totalPages}…`:'Selectable text and scanned pages are processed on this device.'}
+      </Text>
     </View>;
     if(stage==='imported'){
       const lines=scenes.flatMap(scene=>scene.lines);
@@ -446,31 +456,44 @@ export default function Import({visible,close,onComplete}:{
           <Text style={s.summaryTitle}>{title.trim()}</Text>
           {!!author&&<Text style={s.body}>{author.trim()}</Text>}
           <Text style={s.body}>{scenes.length} {scenes.length===1?'scene':'scenes'} · {roleNames.length} {roleNames.length===1?'character':'characters'}</Text>
+          {!!analysis&&<Text style={s.note}>{analysis}</Text>}
+          {action('Edit source or change format',()=>replaceStage('paste'),'secondary')}
           {!!unassigned&&<Text style={s.note}>{unassigned} {unassigned===1?'line needs':'lines need'} a speaker. Assign one during review.</Text>}
         </View>
         {errorText()}
       </>;
     }
-    if(stage==='review')return <>
+    if(stage==='review'){
+      const pages=scenes.flatMap((scene,index)=>Array.from({length:Math.max(1,Math.ceil(scene.lines.length/40))},
+        (_,part)=>({scene,index,part})));
+      const position=Math.min(reviewPage,pages.length-1);
+      return <>
       <Text style={s.prompt}>Review your script</Text>
       <Text style={s.body}>Edit a line to correct its wording or speaker. Use Manage Scenes to rename, reorder, split or merge scenes.</Text>
-      {scenes.map((scene,index)=><View key={scene.id} style={s.scene}>
+      {pages.length>1&&<View style={[s.row,{justifyContent:'space-between'}]}>
+        {action('Previous',()=>setReviewPage(position-1),'secondary',position===0)}
+        <Text>{position+1} / {pages.length}</Text>
+        {action('Next',()=>setReviewPage(position+1),'secondary',position===pages.length-1)}
+      </View>}
+      {pages.slice(position,position+1).map(({scene,index,part})=><View key={scene.id} style={s.scene}>
         <Text accessibilityRole="header" style={s.sceneTitle}>{scene.title||'Untitled scene'}</Text>
-        {scene.lines.map(line=><Pressable key={line.id} accessibilityRole="button"
+        {scene.lines.slice(part*40,part*40+40).map(line=><Pressable key={line.id} accessibilityRole="button"
           accessibilityLabel={'Edit '+(line.speaker??'stage direction')+': '+line.text}
           onPress={()=>{setLineRef({sceneId:scene.id,lineId:line.id});go('line');}} style={s.lineRow}>
           <View style={s.flex}>
-            <Text style={[s.speaker,{color:accent}]}>{line.speaker??'Stage direction'}</Text>
+            <Text style={[s.speaker,{color:accent}]}>{line.speaker??'Stage direction'}{line.page?' · PDF p. '+line.page:''}</Text>
             <Text style={s.lineText}>{line.text||'Empty line — tap to add text'}</Text>
           </View>
           <Text style={[s.editLink,{color:accent}]}>Edit</Text>
         </Pressable>)}
-        {action('＋  Add a line',()=>addLine(scene),'secondary')}
+        {(part+1)*40>=scene.lines.length&&action('Add a line',()=>addLine(scene),'secondary')}
+        {position<pages.length-1&&action('Next section',()=>setReviewPage(position+1),'secondary')}
         {index<scenes.length-1&&<View style={s.divider}/>}
       </View>)}
       {!scenes.length&&<Text style={s.note}>No scenes yet. Add a scene to continue.</Text>}
       {errorText()}
     </>;
+    }
     if(stage==='manage')return <>
       <Text style={s.prompt}>Manage scenes</Text>
       <Text style={s.body}>Rename and reorder scenes, merge a scene into the one before it, or add a scene.</Text>
@@ -486,7 +509,7 @@ export default function Import({visible,close,onComplete}:{
         </View>
         <Text style={s.note}>{scene.lines.length} {scene.lines.length===1?'line':'lines'}</Text>
       </View>)}
-      {action('＋  Add scene',addScene,'secondary')}
+      {action('Add scene',addScene,'secondary')}
       {errorText()}
     </>;
     if(stage==='line'&&currentLine&&currentScene)return <>
@@ -518,7 +541,7 @@ export default function Import({visible,close,onComplete}:{
         accessibilityState={{checked:actorRole===role}} onPress={()=>chooseRole(role)} style={s.roleRow}>
         <Text style={[s.roleName,s.flex]}>{role}</Text>
         <View style={[s.radio,{borderColor:accent,backgroundColor:actorRole===role?accent:'transparent'}]}>
-          {actorRole===role&&<Text style={s.check}>✓</Text>}
+          {actorRole===role&&<MaterialIcons name="check" size={18} color="white"/>}
         </View>
       </Pressable>)}
       {errorText()}
@@ -543,6 +566,97 @@ export default function Import({visible,close,onComplete}:{
     reading:'Reading script',imported:'Script imported',review:'Review script',manage:'Manage scenes',
     line:'Edit line',role:'Choose your role',ready:'Ready to rehearse',
   };
+  const naming=stage==='name';
+  const source=stage==='source';
+  const accent=naming?'#812b46':['#153994','#16473e','#a42d1b','#413e32','#523c85','#873855'][palette-importPaletteOffset]!;
+  const width=Math.min(390,window.width-18);
+  const bookWidth=Math.min(156,width*.41,window.height*.235);
+  function clearPhoto(){
+    removeCover(coverImage);
+    setCoverImage(undefined);
+    coverRef.current=undefined;
+    setCoverShowTitle(true);
+  }
+  function advance(){
+    if(naming&&!title.trim())return;
+    Keyboard.dismiss();
+    go(naming?'cover':'source');
+  }
+  if(naming||stage==='cover'||source)return <Modal visible={visible} transparent animationType={motion?'none':'fade'} onRequestClose={dismiss}>
+    <KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={s.backdrop}>
+      <Pressable accessible={false} onPress={dismiss} style={StyleSheet.absoluteFill}/>
+      <View accessibilityViewIsModal style={[s.panel,{width,marginBottom:Math.max(9,insets.bottom/2)}]}>
+        <View style={s.heading}>
+          {!naming&&<Pressable accessibilityRole="button" accessibilityLabel="Back" disabled={busy} onPress={back} style={[s.navButton,{left:10}]}>
+            <View style={s.circle}><MaterialIcons name="chevron-left" color="#62636a" size={25}/></View>
+          </Pressable>}
+          <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={s.headingText}>{naming?'Name Your Show':source?'Import Script':'Choose a Cover'}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close import" onPress={dismiss} style={[s.navButton,{right:10}]}>
+            <View style={s.circle}><MaterialIcons name="close" size={21} color="#62636a"/></View>
+          </Pressable>
+        </View>
+        <PageTransition compact reducedMotion={motion} direction={direction} route={stage}>
+        <ScrollView key={stage} keyboardShouldPersistTaps="handled" style={{flexGrow:0}} contentContainerStyle={s.compact}>
+          <View style={s.binding}>
+            <Art cover={naming?{...cover,title:title.trim()||'Your Show',colors:['#792a40','#ffebcd'],design:0,imageUri:undefined,titleVisible:true,textColor:'#fff0cf',motifColor:'#ffebcd'}:cover}
+              style={{width:bookWidth,height:bookWidth*1.4,borderRadius:4}}/>
+            <View style={s.spine}/>
+            <View style={s.pages}/>
+          </View>
+          {naming?<TextInput accessibilityLabel="Show title" placeholder="Show title" placeholderTextColor="#777" maxLength={75}
+            returnKeyType="next" onSubmitEditing={advance} style={s.entry} value={title} onChangeText={value=>{name(value);credit('');}}/>:
+          source?<TextInput accessibilityLabel="Playwright" placeholder="Playwright (optional)" placeholderTextColor="#777" style={s.entry} value={author} onChangeText={credit}/>:<>
+            <View style={s.row}>
+              {importPaletteNames.map((label,i)=>{
+                const value=importPaletteOffset+i;
+                const checked=!coverImage&&palette===value;
+                return <Pressable key={label} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{checked}} disabled={busy}
+                  onPress={()=>{clearPhoto();pickPalette(value);}} style={s.option}>
+                  <View style={[s.ring,checked&&{borderColor:accent}]}><View style={[s.color,{backgroundColor:palettes[value]![0]}]}/></View>
+                </Pressable>;
+              })}
+              <Pressable accessibilityRole="button" accessibilityLabel="Choose cover photo" disabled={busy} onPress={choosePhoto} style={s.option}>
+                <View style={[s.ring,!!coverImage&&{borderColor:accent}]}><View style={s.color}><MaterialIcons name="image" size={21} color="#35353d"/></View></View>
+              </Pressable>
+            </View>
+            {!coverImage?<View style={[s.row,{marginTop:8}]}>
+              {coverDesigns.map((label,i)=><Pressable key={label} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{checked:design===i}}
+                style={s.option} onPress={()=>pickDesign(i)}>
+                <View style={[s.tile,i===design&&{borderColor:accent}]}>
+                  <View style={{flex:1,borderRadius:8,overflow:'hidden',backgroundColor:colors[0]}}>
+                    <CoverMotif tile design={i} color={cover.motifColor??colors[1]}/>
+                  </View>
+                </View>
+              </Pressable>)}
+            </View>:<Pressable style={s.link} accessibilityRole="checkbox" accessibilityState={{checked:coverShowTitle}} onPress={()=>setCoverShowTitle(!coverShowTitle)}>
+              <MaterialIcons name={coverShowTitle?'check-box':'check-box-outline-blank'} size={22} color={accent}/><Text>Show title on image</Text>
+            </Pressable>}
+            <Text accessibilityLiveRegion="polite" style={s.caption}>{coverImage?'Tap a color to remove the photo':coverDesigns[design]+' · '+importPaletteNames[palette-importPaletteOffset]}</Text>
+          </>}
+          {source&&<>
+            <Text style={s.caption}>PDF pages · leave blank for the whole script</Text>
+            <View style={[s.row,{gap:10}]}>
+              <TextInput style={[s.field,s.flex]} accessibilityLabel="First PDF page" placeholder="From" keyboardType="number-pad" value={first} onChangeText={fromPage}/>
+              <TextInput style={[s.field,s.flex]} accessibilityLabel="Last PDF page" placeholder="To" keyboardType="number-pad" value={last} onChangeText={toPage}/>
+            </View>
+            {option('Two facing pages per scan',spread,setSpread)}
+            {option('Solo text · no speaker labels',solo,setSolo)}
+            <Text style={s.caption}>{solo?'Practice short passages grouped by section. ':''}Check scanned text for recognition errors.</Text>
+          </>}
+          {errorText()}
+          {action(source?'Choose PDF':'Continue',source?readPdf:advance,'primary',busy||(naming&&!title.trim()))}
+          {naming&&<Pressable accessibilityRole="button" style={s.link} onPress={()=>{name('Low Tide');credit('Nora Vale');go('cover');}}>
+            <Text style={[s.linkText,{color:accent}]}>Use Sample Title</Text>
+          </Pressable>}
+          {source&&<View style={s.row}>
+            <Pressable accessibilityRole="button" style={s.option} onPress={()=>go('paste')}><Text style={[s.linkText,{color:accent}]}>Paste Text</Text></Pressable>
+            <Pressable accessibilityRole="button" style={s.option} onPress={startSample}><Text style={[s.linkText,{color:accent}]}>Try Sample</Text></Pressable>
+          </View>}
+        </ScrollView>
+        </PageTransition>
+      </View>
+    </KeyboardAvoidingView>
+  </Modal>;
   const footerContent=footer();
 
   return <Modal visible={visible} transparent animationType={motion?'none':'slide'} onRequestClose={dismiss}>
@@ -553,16 +667,16 @@ export default function Import({visible,close,onComplete}:{
         <View style={s.grabber}/>
         <View style={s.nav}>
           <Pressable accessibilityRole="button" accessibilityLabel="Back"
-            disabled={!trail.length||busy} onPress={back} style={s.navButton}>
-            <Text style={[s.navText,!trail.length&&s.navDisabled]}>‹</Text>
+            disabled={!trail.length||busy} onPress={back} style={[s.navButton,{left:10}]}>
+            <MaterialIcons name="arrow-back" size={24} color="#191918" style={!trail.length&&s.navDisabled}/>
           </Pressable>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite" numberOfLines={1} style={s.navTitle}>{pageTitle[stage]}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Close import"
-            onPress={dismiss} style={s.navButton}><Text style={s.navText}>×</Text></Pressable>
+            onPress={dismiss} style={[s.navButton,{right:10}]}><MaterialIcons name="close" size={24} color="#191918" /></Pressable>
         </View>
         <KeyboardAvoidingView style={s.flex} behavior={Platform.OS==='ios'?'padding':undefined}>
           <PageTransition key={stage} route={stage} reducedMotion={motion} direction={direction}>
-            <ScrollView key={stage} keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+            <ScrollView key={stage==='review'?reviewPage:stage} keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
               {stageContent()}
             </ScrollView>
           </PageTransition>
@@ -594,10 +708,10 @@ const s=StyleSheet.create({
   },
   grabber:{alignSelf:'center',width:38,height:5,borderRadius:4,backgroundColor:'#19191835',marginTop:8,marginBottom:4},
   nav:{
-    minHeight:54,paddingHorizontal:14,flexDirection:'row',alignItems:'center',
+    minHeight:70,paddingHorizontal:60,flexDirection:'row',alignItems:'center',
     justifyContent:'space-between',borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:'#19191820',
   },
-  navButton:{width:48,minHeight:48,alignItems:'center',justifyContent:'center'},
+  navButton:{position:'absolute',top:11,width:48,minHeight:48,alignItems:'center',justifyContent:'center'},
   navText:{fontSize:31,lineHeight:36,color:'#191918'},
   navDisabled:{opacity:0},
   navTitle:{flex:1,textAlign:'center',fontSize:17,fontWeight:'600',color:'#191918'},
@@ -610,23 +724,31 @@ const s=StyleSheet.create({
   scriptField:{minHeight:190,textAlignVertical:'top'},
   book:{width:124,height:174,borderRadius:7,alignSelf:'center',marginVertical:4},
   bookSmall:{width:88,height:123,borderRadius:6,alignSelf:'center',marginVertical:3},
-  section:{fontSize:20,fontWeight:'700',color:'#191918',marginTop:7},
-  paletteGrid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',rowGap:10},
-  paletteChoice:{width:'31%',minHeight:64,alignItems:'center',justifyContent:'center',gap:5},
-  swatch:{width:37,height:37,borderRadius:20,alignItems:'center',justifyContent:'center'},
-  check:{fontSize:16,fontWeight:'700',color:'white'},
-  choiceLabel:{fontSize:13,color:'#191918',textAlign:'center'},
-  designGrid:{flexDirection:'row',flexWrap:'wrap',gap:10},
-  designChoice:{width:'31%',minHeight:112,alignItems:'center',justifyContent:'center',gap:5,
-    borderWidth:1,borderColor:'#d8d4cb',borderRadius:13,padding:7},
-  designPreview:{width:48,height:67,borderRadius:3,overflow:'hidden'},
-  photoActions:{gap:8},
+  backdrop:{flex:1,alignItems:'center',justifyContent:'flex-end',backgroundColor:'#16182b42',paddingTop:44},
+  panel:{maxHeight:'97%',borderRadius:34,backgroundColor:'#fbfafb',overflow:'hidden'},
+  heading:{paddingTop:30,paddingBottom:8,paddingHorizontal:56},
+  headingText:{textAlign:'center',color:'#191918',fontSize:25,letterSpacing:-.9,fontWeight:'700'},
+  circle:{width:32,height:32,borderRadius:16,backgroundColor:'#ebebed',alignItems:'center',justifyContent:'center'},
+  compact:{paddingHorizontal:21,paddingBottom:20},
+  binding:{alignSelf:'center',marginTop:18,marginBottom:32,transform:[{rotate:'-4deg'}],shadowOffset:{width:0,height:10},shadowOpacity:.29,shadowRadius:9,elevation:8},
+  spine:{position:'absolute',left:0,top:0,bottom:0,width:10,borderRadius:3,backgroundImage:'linear-gradient(90deg, #ffffff44, #00000044 72%, #ffffff33)'},
+  pages:{position:'absolute',right:2,top:2,bottom:1,width:3,backgroundColor:'#ffefd9'},
+  entry:{minHeight:54,paddingHorizontal:17,borderRadius:14,fontSize:18,backgroundColor:'#f1f1f2',borderWidth:1,borderColor:'#d4d4d6',color:'#191918',marginBottom:14},
+  row:{flexDirection:'row',alignItems:'center'},
+  option:{flex:1,minHeight:48,alignItems:'center',justifyContent:'center'},
+  ring:{width:'92%',maxWidth:41,aspectRatio:1,borderRadius:24,borderWidth:2,borderColor:'transparent',padding:3},
+  color:{flex:1,borderRadius:20,backgroundColor:'#e7e8ed',alignItems:'center',justifyContent:'center'},
+  tile:{width:'96%',aspectRatio:1,borderRadius:12,borderWidth:2,borderColor:'transparent',padding:2},
+  caption:{fontSize:14,color:'#56565b',textAlign:'center',marginTop:8,marginBottom:18},
+  link:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,minHeight:48,marginBottom:-10},
+  linkText:{fontSize:16,fontWeight:'500'},
   action:{
     minHeight:52,paddingHorizontal:16,paddingVertical:12,borderRadius:27,
     alignItems:'center',justifyContent:'center',
   },
   secondaryAction:{backgroundColor:'white',borderWidth:1,borderColor:'#d5d1c8'},
-  actionText:{fontSize:17,fontWeight:'600',color:'white',textAlign:'center'},
+  actionText:{fontSize:18,fontWeight:'600',color:'white',textAlign:'center'},
+  actionContent:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8},
   disabled:{opacity:.45},
   pressed:{opacity:.72},
   footer:{paddingHorizontal:22,paddingTop:10,paddingBottom:14,gap:8,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:'#19191820'},

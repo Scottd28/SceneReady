@@ -3,7 +3,8 @@ import type { preview } from './edition';
 
 export type Run = {
   id:string; at:number; edition:typeof preview; elapsed:number; replays:number;
-  visited:number[]; prompts:number[]; notes:Note[];
+  attempts?:import('./voiceSession').Attempt[];
+  visited:number[]; prompts:number[]; promptCount?:number; notes:Note[];
 };
 
 export function describe(run:Run) {
@@ -16,7 +17,7 @@ export function describe(run:Run) {
     if(step.kind==='actor' && speaker) roles.add(speaker);
   }
   return {id:run.id, at:run.at, showId, title, mode:label, roles:[...roles],
-    scenes:[...scenes.values()], tags:run.notes.map(n=>n.category)};
+    scenes:[...scenes.values()], tags:[...new Set(run.notes.flatMap(n=>[n.category,...Object.values(n.marks??{})]))]};
 }
 export type Entry=ReturnType<typeof describe>;
 export type Filters={production?:string; mode?:string; note?:Category|'any'};
